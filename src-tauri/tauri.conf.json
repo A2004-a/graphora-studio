@@ -28,9 +28,47 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Education",
+    "shortDescription": "Scientific Graphing, Data Analysis, and Numerical Computing Desktop App",
+    "longDescription": "GRAPHORA STUDIO combines scientific spreadsheets, 40+ publication chart types, SciPy/SymPy numerical analysis, image diagnostics, and multi-panel figure composition.",
+    "copyright": "Copyright (c) 2026 Graphora Studio Engineering",
+    "licenseFile": "../LICENSE",
+    "fileAssociations": [
+      {
+        "ext": ["graphora"],
+        "name": "Graphora Project",
+        "description": "GRAPHORA STUDIO Scientific Project"
+      }
+    ],
     "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
       "icons/icon.ico",
       "icons/icon.png"
-    ]
+    ],
+    "resources": {
+      "../engine/graphora_engine/*.py": "engine/graphora_engine/",
+      "../engine/main.py": "engine/main.py",
+      "../engine/requirements.txt": "engine/requirements.txt"
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "linux": {
+      "deb": {
+        "section": "science"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }

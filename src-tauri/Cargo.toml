@@ -3,6 +3,8 @@ name = "graphora-studio"
 version = "0.1.0"
 description = "GRAPHORA STUDIO — Scientific Graphing, Data Analysis & Research Desktop Software"
 authors = ["Graphora Studio Engineering"]
+license = "MIT"
+repository = "https://github.com/A2004-a/graphora-studio"
 edition = "2021"
 
 [lib]

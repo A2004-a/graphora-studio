@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, RunEvent, State};
@@ -12,6 +12,7 @@ struct EngineState {
     port: u16,
     child: Mutex<Option<Child>>,
     engine_dir: PathBuf,
+    sidecar_exe: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -28,11 +29,42 @@ fn find_free_port() -> u16 {
         .unwrap_or(8765)
 }
 
+fn resolve_sidecar_exe(app: &AppHandle) -> Option<PathBuf> {
+    let sidecar_name = if cfg!(target_os = "windows") {
+        "graphora-engine.exe"
+    } else {
+        "graphora-engine"
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let direct = dir.join(sidecar_name);
+            if direct.is_file() {
+                return Some(direct);
+            }
+        }
+    }
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        for candidate in [
+            resource_dir.join(sidecar_name),
+            resource_dir.join("sidecar").join(sidecar_name),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 fn resolve_engine_dir(app: &AppHandle) -> PathBuf {
     if let Ok(resource_dir) = app.path().resource_dir() {
-        let candidate = resource_dir.join("engine");
-        if candidate.exists() {
-            return candidate;
+        for candidate in [
+            resource_dir.join("engine"),
+            resource_dir.join("_up_").join("engine"),
+        ] {
+            if candidate.join("graphora_engine").exists() {
+                return candidate;
+            }
         }
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -50,38 +82,66 @@ fn resolve_engine_dir(app: &AppHandle) -> PathBuf {
     PathBuf::from("../engine")
 }
 
-fn spawn_engine_server(engine_dir: &PathBuf, port: u16) -> Option<Child> {
-    // Prefer bundled sidecar executable if shipped alongside desktop binary
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sidecar = dir.join("graphora-engine.exe");
-            if sidecar.exists() {
-                if let Ok(child) = Command::new(sidecar)
-                    .arg("--port")
-                    .arg(port.to_string())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                {
-                    return Some(child);
-                }
+fn find_executable_in_path(names: &[&str]) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        for name in names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
             }
         }
     }
+    None
+}
 
-    let python_bin = std::env::var_os("GRAPHORA_PYTHON")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("python"));
-    let mut cmd = Command::new(python_bin);
-    cmd.arg("-B")
-        .arg("-m")
-        .arg("graphora_engine.server")
-        .arg("--port")
-        .arg(port.to_string())
-        .env("PYTHONPATH", engine_dir)
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+fn resolve_python_bin() -> PathBuf {
+    if let Some(explicit) = std::env::var_os("GRAPHORA_PYTHON").filter(|v| !v.is_empty()) {
+        return PathBuf::from(explicit);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(found) = find_executable_in_path(&["python.exe", "python3.exe"]) {
+            return found;
+        }
+        PathBuf::from("python")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(found) = find_executable_in_path(&["python3", "python"]) {
+            return found;
+        }
+        for fallback in [
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
+            "/usr/bin/python3",
+        ] {
+            let path = PathBuf::from(fallback);
+            if path.is_file() {
+                return path;
+            }
+        }
+        PathBuf::from("python3")
+    }
+}
+
+fn build_engine_command(sidecar_exe: Option<&Path>, engine_dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = if let Some(sidecar) = sidecar_exe {
+        let mut proc_cmd = Command::new(sidecar);
+        proc_cmd.args(args);
+        proc_cmd
+    } else {
+        let mut proc_cmd = Command::new(resolve_python_bin());
+        proc_cmd
+            .arg("-B")
+            .arg("-m")
+            .arg("graphora_engine.server")
+            .args(args)
+            .env("PYTHONPATH", engine_dir)
+            .env("PYTHONDONTWRITEBYTECODE", "1");
+        proc_cmd
+    };
 
     #[cfg(target_os = "windows")]
     {
@@ -90,6 +150,13 @@ fn spawn_engine_server(engine_dir: &PathBuf, port: u16) -> Option<Child> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
+    cmd
+}
+
+fn spawn_engine_server(sidecar_exe: Option<&Path>, engine_dir: &Path, port: u16) -> Option<Child> {
+    let port_str = port.to_string();
+    let mut cmd = build_engine_command(sidecar_exe, engine_dir, &["--port", &port_str]);
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
     cmd.spawn().ok()
 }
 
@@ -212,26 +279,14 @@ fn call_engine_stdio(
         "payload": payload_val
     });
 
-    let python_bin = std::env::var_os("GRAPHORA_PYTHON")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("python"));
-    let mut cmd = Command::new(python_bin);
-    cmd.arg("-B")
-        .arg("-m")
-        .arg("graphora_engine.server")
-        .arg("--stdio")
-        .env("PYTHONPATH", &state.engine_dir)
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .stdin(Stdio::piped())
+    let mut cmd = build_engine_command(
+        state.sidecar_exe.as_deref(),
+        &state.engine_dir,
+        &["--stdio"],
+    );
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
 
     let mut child = cmd
         .spawn()
@@ -270,15 +325,17 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .setup(move |app| {
             let engine_dir = resolve_engine_dir(app.handle());
+            let sidecar_exe = resolve_sidecar_exe(app.handle());
             let child = if external_port.is_some() {
                 None
             } else {
-                spawn_engine_server(&engine_dir, port)
+                spawn_engine_server(sidecar_exe.as_deref(), &engine_dir, port)
             };
             app.manage(EngineState {
                 port,
                 child: Mutex::new(child),
                 engine_dir,
+                sidecar_exe,
             });
             Ok(())
         })

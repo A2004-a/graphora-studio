@@ -1,0 +1,118 @@
+name: Build Desktop Applications (Windows, macOS, Linux)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Build (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows (x64)
+            os: windows-latest
+            artifact_name: graphora-studio-windows-x64
+            target_triple: x86_64-pc-windows-msvc
+            tauri_args: --bundles nsis,msi
+          - label: macOS (Apple Silicon)
+            os: macos-latest
+            artifact_name: graphora-studio-macos-arm64
+            target_triple: aarch64-apple-darwin
+            tauri_args: --bundles app,dmg
+          - label: Linux (x64)
+            os: ubuntu-22.04
+            artifact_name: graphora-studio-linux-x64
+            target_triple: x86_64-unknown-linux-gnu
+            tauri_args: --bundles deb,appimage,rpm
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: engine/requirements.txt
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux WebKitGTK & packaging dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            rpm
+
+      - name: Install Node & Python build dependencies
+        run: |
+          npm ci
+          pip install -r engine/requirements.txt pyinstaller
+
+      - name: Build standalone Scientific Kernel sidecar
+        run: python -B engine/build_sidecar.py --target ${{ matrix.target_triple }}
+
+      - name: Build Tauri application bundle
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npx tauri build --ci --config src-tauri/tauri.sidecar.conf.json ${{ matrix.tauri_args }}
+
+      - name: Collect built installers
+        shell: bash
+        run: |
+          mkdir -p release-artifacts
+          find src-tauri/target/release/bundle -maxdepth 3 -type f \( \
+            -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" \
+          \) -exec cp {} release-artifacts/ \;
+          if [ -d "src-tauri/target/release/bundle/macos/GRAPHORA STUDIO.app" ]; then
+            tar -czf release-artifacts/GRAPHORA-STUDIO-macos-arm64.app.tar.gz -C src-tauri/target/release/bundle/macos "GRAPHORA STUDIO.app"
+          fi
+          ls -lh release-artifacts
+
+      - name: Upload OS application artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  publish-release:
+    needs: build-desktop
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform bundles
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release with installers
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
+          generate_release_notes: true

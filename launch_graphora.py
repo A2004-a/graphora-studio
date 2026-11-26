@@ -14,8 +14,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 ENGINE_ENTRY = ROOT / "engine" / "main.py"
-TAURI_DEBUG_EXE = ROOT / "src-tauri" / "target" / "debug" / "graphora-studio.exe"
-TAURI_RELEASE_EXE = ROOT / "src-tauri" / "target" / "release" / "graphora-studio.exe"
+_EXE_NAME = "graphora-studio.exe" if os.name == "nt" else "graphora-studio"
+TAURI_DEBUG_EXE = ROOT / "src-tauri" / "target" / "debug" / _EXE_NAME
+TAURI_RELEASE_EXE = ROOT / "src-tauri" / "target" / "release" / _EXE_NAME
 
 
 def _is_port_listening(host: str, port: int) -> bool:
