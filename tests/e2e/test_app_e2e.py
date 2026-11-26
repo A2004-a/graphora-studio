@@ -39,8 +39,17 @@ def main() -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
+    import shutil
+
+    vite_bin = ROOT / "node_modules" / "vite" / "bin" / "vite.js"
+    node_exe = shutil.which("node")
+    vite_cmd = (
+        [node_exe, str(vite_bin), "--host", "127.0.0.1"]
+        if vite_bin.exists() and node_exe
+        else ["cmd", "/c", "npm", "run", "dev", "--", "--host", "127.0.0.1"]
+    )
     vite_proc = subprocess.Popen(
-        ["cmd", "/c", "npm", "run", "dev", "--", "--host", "127.0.0.1"],
+        vite_cmd,
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -169,11 +178,13 @@ def main() -> None:
             page.get_by_role("button", name="Create Spectrum Worksheet & Plot").click()
             page.wait_for_timeout(400)
 
-            # 10. Verify Matrix creation, Transpose & Heatmap plot
+            # 10. Verify Matrix creation, Transpose, Linear Algebra & Heatmap plot
             page.get_by_role("button", name="Matrix", exact=True).click()
             page.get_by_role("button", name="New 2D Matrix").click()
             page.get_by_role("button", name="Transpose").click()
             page.wait_for_timeout(300)
+            page.get_by_role("button", name="Eigen").click()
+            page.get_by_text("Eigenvalues:").wait_for(timeout=6000)
             page.get_by_role("button", name="Heatmap", exact=True).click()
             page.wait_for_timeout(300)
 
@@ -213,6 +224,8 @@ def main() -> None:
             page.mouse.down()
             page.mouse.move(canvas_box["x"] + 300, canvas_box["y"] + 240)
             page.mouse.up()
+            page.get_by_role("button", name="Zoom Back").wait_for(timeout=4000)
+            page.get_by_role("button", name="Zoom Back").click()
             page.get_by_role("button", name="Auto-Fit").click()
 
             # 14. Verify Scientific Symbolic Calculator & SI Unit Converter
@@ -311,6 +324,35 @@ def main() -> None:
             page.get_by_role("button", name="Export", exact=True).click()
             page.get_by_role("button", name="Export Graph / Figure (SVG, PDF, PNG, TIFF)").click()
             page.get_by_role("button", name="Export File").click()
+            page.wait_for_timeout(400)
+
+            # 23. Verify Numerical ODE Solver & Parameter Sweep Save to Plot
+            page.get_by_role("button", name="Analysis", exact=True).click()
+            page.get_by_role("button", name="ODE / Root Solver").click()
+            page.get_by_role("button", name="Run Solver").click()
+            page.get_by_text("Integrated").wait_for(timeout=10000)
+            page.get_by_role("button", name="Save to Workbook & Plot").click()
+            page.wait_for_timeout(400)
+
+            # 24. Verify Visual Workflow Pipeline Builder execution
+            page.get_by_role("button", name="Tools", exact=True).click()
+            page.get_by_role("button", name="Visual Workflow Builder").click()
+            page.get_by_role("button", name="Execute Pipeline").click()
+            page.locator(".doc-viewport .badge-success", has_text="DONE").first.wait_for(timeout=12000)
+
+            # 25. Verify Workbook Data Cleaning Modal & Outlier Highlighter
+            page.locator(".doc-tab", has_text="Simulation").first.click()
+            page.get_by_role("button", name="Clean & Math").click()
+            page.get_by_role("button", name="Missing Imputation").click()
+            page.get_by_role("button", name="Close", exact=True).click()
+            page.get_by_role("button", name="Outliers").click()
+
+            # 26. Verify Ctrl+K Command Palette & Experimental Lab Templates
+            page.get_by_role("button", name="Ctrl+K").click()
+            page.locator('input[aria-label="Command palette search"]').fill("Experiment")
+            page.keyboard.press("Enter")
+            page.get_by_text("Experimental Research Lab Templates").wait_for(timeout=5000)
+            page.get_by_role("button", name="Launch Experiment Workspace").first.click()
             page.wait_for_timeout(400)
 
             browser.close()

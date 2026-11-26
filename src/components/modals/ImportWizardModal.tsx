@@ -49,6 +49,7 @@ export const ImportWizardModal: React.FC<Props> = ({ onClose }) => {
   const [sheetName, setSheetName] = useState<string>('');
   const [overrides, setOverrides] = useState<Record<number, { name?: string; role?: ColumnRole; units?: string }>>({});
   const [preview, setPreview] = useState<ImportResult | null>(null);
+  const [batchFiles, setBatchFiles] = useState<{ fileName: string; base64: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -86,23 +87,88 @@ export const ImportWizardModal: React.FC<Props> = ({ onClose }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rawText, rawBase64, delimiter, decimalSep, hasHeader, skipRows, sheetName]);
 
-  const handleFilePick = (file: File) => {
-    setFileName(file.name);
+  const handleFilePick = async (files: FileList) => {
+    const picked = Array.from(files);
+    if (!picked.length) return;
+    const encodeFile = (file: File) =>
+      new Promise<{ fileName: string; base64: string }>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const buf = reader.result as ArrayBuffer;
+          const bytes = new Uint8Array(buf);
+          let bin = '';
+          for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+          resolve({ fileName: file.name, base64: btoa(bin) });
+        };
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(file);
+      });
+
+    const encoded = await Promise.all(picked.map(encodeFile));
+    setFileName(encoded[0].fileName);
     setOverrides({});
     setSheetName('');
-    const reader = new FileReader();
-    reader.onload = () => {
-      const buf = reader.result as ArrayBuffer;
-      const bytes = new Uint8Array(buf);
-      let bin = '';
-      for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
-      setRawBase64(btoa(bin));
-      setRawText(null);
-    };
-    reader.readAsArrayBuffer(file);
+    setRawBase64(encoded[0].base64);
+    setRawText(null);
+    setBatchFiles(encoded.length > 1 ? encoded : []);
   };
 
   const handleImportCommit = async () => {
+    if (batchFiles.length > 1) {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await callEngine<{ files: ImportResult[]; count: number; warnings: string[] }>('/api/v1/import/batch', {
+          files: batchFiles,
+          delimiter,
+          decimalSeparator: decimalSep,
+          hasHeader: hasHeader === 'auto' ? 'auto' : hasHeader === 'true',
+          skipRows,
+        });
+        const now = new Date().toISOString();
+        const wbId = `wb-${crypto.randomUUID().slice(0, 8)}`;
+        const sheets = res.files.map((f, idx) => ({
+          id: `ws-${crypto.randomUUID().slice(0, 8)}-${idx}`,
+          name: f.selectedSheet || f.fileName.replace(/\.[^.]+$/, ''),
+          rowCount: f.totalRows,
+          defaultRowHeight: 26,
+          columns: f.columns.map((c) => ({
+            id: `col-${crypto.randomUUID().slice(0, 8)}`,
+            name: c.name,
+            description: `Imported from ${f.fileName}`,
+            units: c.units,
+            role: c.role,
+            dataType: c.dataType,
+            width: 130,
+            values: c.values,
+          })),
+        }));
+        addWorkbook({
+          id: wbId,
+          name: `Batch Import (${res.count} files)`,
+          activeSheetId: sheets[0]?.id || '',
+          createdAt: now,
+          updatedAt: now,
+          sheets,
+        });
+        appendHistory({
+          operation: 'Batch Data Import',
+          inputSummary: `${res.count} files`,
+          parameters: { delimiter, decimalSeparator: decimalSep },
+          method: 'Graphora Multi-Format Batch Importer',
+          resultSummary: `Imported ${sheets.length} worksheets cleanly`,
+          outputTargetId: wbId,
+        });
+        logConsole('success', `Batch imported ${res.count} files into Workbook.`);
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     const full = await runPreview(false);
     if (!full) return;
     const now = new Date().toISOString();
@@ -168,16 +234,21 @@ export const ImportWizardModal: React.FC<Props> = ({ onClose }) => {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
             <div style={{ border: '1px dashed var(--border-strong)', borderRadius: 6, padding: 12 }}>
               <label style={{ fontWeight: 600, display: 'block', marginBottom: 6 }}>
-                1. Choose File (CSV, TXT, TSV, XLSX, JSON)
+                1. Choose File(s) (CSV, TXT, TSV, DAT, ASC, XML, XLSX, JSON)
               </label>
               <input
                 type="file"
-                accept=".csv,.txt,.tsv,.dat,.xlsx,.json"
+                multiple
+                accept=".csv,.txt,.tsv,.dat,.asc,.xml,.xlsx,.json"
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleFilePick(f);
+                  if (e.target.files?.length) handleFilePick(e.target.files);
                 }}
               />
+              {batchFiles.length > 1 && (
+                <div className="badge badge-accent" style={{ marginTop: 6 }}>
+                  Batch mode: {batchFiles.length} files queued (will create {batchFiles.length} sheets)
+                </div>
+              )}
             </div>
 
             <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 6, padding: 12 }}>

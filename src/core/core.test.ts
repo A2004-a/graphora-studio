@@ -1,7 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { computeQuickSummary, fillSeriesValues, getFilteredRowIndices, sortWorksheetRows } from './data/dataEngine';
+import {
+  applySafeDomainTransform,
+  binNumericColumn,
+  computeOutlierIndices,
+  computeQuickSummary,
+  fillSeriesValues,
+  findAndReplaceInSheet,
+  getFilteredRowIndices,
+  imputeMissingValues,
+  removeDuplicateRows,
+  sortWorksheetRows,
+} from './data/dataEngine';
 import { applyColumnFormula, recalculateWorksheet } from './formula/formulaEngine';
-import { computeAxisDomain, formatTickValue, mapValueToPixel } from './graph/axisMath';
+import { coerceAxisValue, computeAxisDomain, formatTickValue, mapValueToPixel } from './graph/axisMath';
+import {
+  computeParetoData,
+  computePPPlotData,
+  computeRoseBins,
+  computeStreamlineSegments,
+} from './graph/advancedPlots';
 import { downsampleLTTB } from './graph/lttb';
 import {
   createDefaultAxis,
@@ -137,5 +154,63 @@ describe('Graphora Core Systems', () => {
     const round = deserializeProject(serializeProject(proj));
     expect(round.checksumValid).toBe(true);
     expect(round.project.graphs.map((g) => g.chartType)).toEqual([...types]);
+  });
+
+  it('cleans data (Find/Replace, Duplicates, Imputation, Domain Transforms, Binning, Outliers)', () => {
+    const proj = createEmptyProject('Cleaning Test');
+    const sh = proj.workbooks[0].sheets[0];
+    sh.rowCount = 5;
+    sh.columns[0].values = [1, 2, 2, 4, 5];
+    sh.columns[1].values = [10, null, 20, -4, 500];
+
+    const replaced = findAndReplaceInSheet(sh, '-4', '40', { exactCell: true });
+    expect(replaced.count).toBe(1);
+    expect(replaced.sheet.columns[1].values[3]).toBe(40);
+
+    const imp = imputeMissingValues(replaced.sheet, [sh.columns[1].id], 'linear');
+    expect(imp.filledCount).toBe(1);
+    expect(imp.sheet.columns[1].values[1]).toBe(15);
+
+    const dedup = removeDuplicateRows(imp.sheet, [sh.columns[0].id]);
+    expect(dedup.removedCount).toBe(1);
+    expect(dedup.sheet.rowCount).toBe(4);
+
+    // Safe domain transform rejects negative values in sqrt/log10 explicitly
+    const safeTx = applySafeDomainTransform(sh, sh.columns[1].id, 'log10');
+    expect(safeTx.invalidCount).toBe(1);
+    expect(safeTx.warning).toContain('skipped');
+
+    const binned = binNumericColumn(replaced.sheet, sh.columns[0].id, 3, 'equal_width');
+    expect(binned.columns.at(-1)?.role).toBe('Category');
+
+    const outliers = computeOutlierIndices([10, 11, 10.5, 9.8, 10.2, 11.1, 250]);
+    expect(outliers.has(6)).toBe(true);
+  });
+
+  it('formats SI engineering ticks, parses date/time axes, and computes advanced plots', () => {
+    expect(formatTickValue(1500, 'engineering', 2, 'linear')).toBe('1.5k');
+    expect(formatTickValue(0.0025, 'engineering', 2, 'linear')).toBe('2.5m');
+    expect(coerceAxisValue('01:30:00', 'time')).toBe(5400);
+    expect(Number.isFinite(coerceAxisValue('2026-11-26', 'date'))).toBe(true);
+
+    const pareto = computeParetoData(['C', 'A', 'B'], [10, 60, 30]);
+    expect(pareto.map((p) => p.label)).toEqual(['A', 'B', 'C']);
+    expect(pareto.at(-1)?.cumPercent).toBeCloseTo(100, 6);
+
+    const pp = computePPPlotData([1, 2, 3, 4, 5]);
+    expect(pp.length).toBe(5);
+    expect(pp[2].emp).toBeCloseTo(0.5, 4);
+
+    const rose = computeRoseBins([0, 90, 180], [2, 4, 1], 8);
+    expect(rose.some((b) => b.radius === 4)).toBe(true);
+
+    const paths = computeStreamlineSegments(
+      [0, 1, 0, 1],
+      [0, 0, 1, 1],
+      [1, 1, 1, 1],
+      [0.2, 0.2, 0.2, 0.2],
+      6,
+    );
+    expect(paths.length).toBeGreaterThan(5);
   });
 });

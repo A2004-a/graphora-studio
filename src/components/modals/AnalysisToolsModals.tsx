@@ -667,7 +667,11 @@ export const StatisticsModal: React.FC<{ initialTest: string; onClose: () => voi
                 <option value="ttest_ind">Independent Two-Sample t-Test (Welch)</option>
                 <option value="ttest_rel">Paired t-Test</option>
                 <option value="anova">One-Way ANOVA</option>
+                <option value="kruskal">Kruskal-Wallis H-Test (Nonparametric)</option>
                 <option value="correlation">Pearson / Spearman Correlation & OLS</option>
+                <option value="kendall">Kendall's Tau Correlation</option>
+                <option value="permutation">Permutation Test (Monte Carlo)</option>
+                <option value="dist_fit">Distribution Fit (Norm / Expon / Weibull / LogNorm)</option>
                 <option value="normality">Normality (Shapiro-Wilk) & Q-Q Distribution</option>
                 <option value="chi2">Chi-Square Test</option>
                 <option value="mann_whitney">Mann-Whitney U (Nonparametric)</option>
@@ -712,8 +716,10 @@ export const StatisticsModal: React.FC<{ initialTest: string; onClose: () => voi
 
 export const KnifeEdgeLabModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const ctx = useSheetColumns();
-  const { addAnalysisResult, addGraph, appendHistory, logConsole } = useAppStore();
+  const { addAnalysisResult, addGraph, addMatrix, appendHistory, logConsole } = useAppStore();
   const [smoothWindow, setSmoothWindow] = useState(0);
+  const [yScanPosId, setYScanPosId] = useState<string>('');
+  const [yScanPowId, setYScanPowId] = useState<string>('');
   const [result, setResult] = useState<{
     axisLabel: string;
     positionUnit: string;
@@ -725,16 +731,28 @@ export const KnifeEdgeLabModal: React.FC<{ onClose: () => void }> = ({ onClose }
     power: number[];
     absDerivative: number[];
     curve: { x: number[]; erfPower: number[]; gaussianDerivative: number[] };
+    dualAxis?: {
+      yAxisAnalysis: Record<string, number>;
+      ellipticity: number;
+      meanBeamRadius_1e2: number;
+      xRange: [number, number];
+      yRange: [number, number];
+      reconstructed2DMatrix: number[][];
+    };
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const run = async () => {
     if (!ctx.xCol || !ctx.yCol) return;
     setError(null);
+    const posYCol = ctx.sheet?.columns.find((c) => c.id === yScanPosId);
+    const powYCol = ctx.sheet?.columns.find((c) => c.id === yScanPowId);
     try {
       const res = await callEngine<typeof result>('/api/v1/lab/knife-edge', {
         positions: ctx.xCol.values,
         powers: ctx.yCol.values,
+        positionY: posYCol?.values,
+        powerY: powYCol?.values,
         positionUnit: ctx.xCol.units || 'mm',
         powerUnit: ctx.yCol.units || 'mW',
         smoothWindow,
@@ -842,6 +860,27 @@ export const KnifeEdgeLabModal: React.FC<{ onClose: () => void }> = ({ onClose }
       },
     );
     addGraph(g);
+    if (result.dualAxis?.reconstructed2DMatrix) {
+      const nowM = new Date().toISOString();
+      addMatrix({
+        id: `mat-${crypto.randomUUID().slice(0, 8)}`,
+        name: `Reconstructed 2D Beam Fluence`,
+        rows: result.dualAxis.reconstructed2DMatrix.length,
+        cols: result.dualAxis.reconstructed2DMatrix[0]?.length ?? 24,
+        xMin: result.dualAxis.xRange[0],
+        xMax: result.dualAxis.xRange[1],
+        yMin: result.dualAxis.yRange[0],
+        yMax: result.dualAxis.yRange[1],
+        xUnits: result.positionUnit,
+        yUnits: result.positionUnit,
+        zUnits: 'norm',
+        colormap: 'inferno',
+        viewMode: 'heatmap',
+        data: result.dualAxis.reconstructed2DMatrix,
+        createdAt: nowM,
+        updatedAt: nowM,
+      });
+    }
     appendHistory({
       operation: 'Knife-Edge Laser Beam Profiling',
       inputSummary: `${ctx.sheet.name}`,
@@ -878,10 +917,30 @@ export const KnifeEdgeLabModal: React.FC<{ onClose: () => void }> = ({ onClose }
               <label className="prop-label">Pre-Smooth Window (0 = raw)</label>
               <input className="input mono" type="number" min={0} step={2} value={smoothWindow} onChange={(e) => setSmoothWindow(Number(e.target.value) || 0)} />
             </div>
+            <div>
+              <label className="prop-label">Optional Y-Axis Position Column</label>
+              <select className="select" value={yScanPosId} onChange={(e) => setYScanPosId(e.target.value)}>
+                <option value="">None (1D X Scan)</option>
+                {ctx.sheet?.columns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="prop-label">Optional Y-Axis Power P(y)</label>
+              <select className="select" value={yScanPowId} onChange={(e) => setYScanPowId(e.target.value)}>
+                <option value="">None</option>
+                {ctx.sheet?.columns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
             <div style={{ display: 'flex', alignItems: 'flex-end' }}>
               <button className="btn btn-primary" style={{ width: '100%' }} onClick={run}><Play size={13} /> Analyze Beam</button>
             </div>
           </div>
+
+          {result?.dualAxis && (
+            <div className="alert alert-info mono" style={{ marginBottom: 10 }}>
+              Dual-Axis Beam Ellipticity: <strong>{result.dualAxis.ellipticity.toFixed(4)}</strong> | wy (1/e²) = <strong>{result.dualAxis.yAxisAnalysis.beamRadius_1e2.toPrecision(5)} {result.positionUnit}</strong> | Mean Radius = {result.dualAxis.meanBeamRadius_1e2.toPrecision(5)} {result.positionUnit} (2D Fluence Matrix ready on save)
+            </div>
+          )}
 
           {error && <div className="alert alert-error">{error}</div>}
           {result && (

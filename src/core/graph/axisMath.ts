@@ -8,6 +8,28 @@ export interface ScaleDomain {
   warnings: string[];
 }
 
+export function coerceAxisValue(raw: unknown, scale: AxisScale): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return NaN;
+    if (scale === 'date') {
+      const ts = Date.parse(trimmed);
+      if (Number.isFinite(ts)) return ts;
+    } else if (scale === 'time') {
+      const m = /^(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?$/.exec(trimmed);
+      if (m) {
+        return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0);
+      }
+      const ts = Date.parse(trimmed);
+      if (Number.isFinite(ts)) return ts;
+    }
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : NaN;
+  }
+  return NaN;
+}
+
 export function niceNum(range: number, round: boolean): number {
   if (!Number.isFinite(range) || range <= 0) return 1;
   const exponent = Math.floor(Math.log10(range));
@@ -98,7 +120,7 @@ export function computeAxisDomain(
   }
 
   const minorTicks: number[] = [];
-  if (axis.minorTicks && ticks.length >= 1) {
+  if ((axis.minorTicks || axis.minorGridlines) && ticks.length >= 1) {
     const subStep = step / 5;
     for (let t = niceMin; t <= niceMax + subStep * 1e-9 && minorTicks.length < 400; t += subStep) {
       const nearMajor = ticks.some((maj) => Math.abs(maj - t) < subStep * 0.1);
@@ -131,6 +153,18 @@ export function mapValueToPixel(
   return pxStart + norm * (pxEnd - pxStart);
 }
 
+const SI_PREFIXES: { exp: number; sym: string }[] = [
+  { exp: 12, sym: 'T' },
+  { exp: 9, sym: 'G' },
+  { exp: 6, sym: 'M' },
+  { exp: 3, sym: 'k' },
+  { exp: 0, sym: '' },
+  { exp: -3, sym: 'm' },
+  { exp: -6, sym: 'µ' },
+  { exp: -9, sym: 'n' },
+  { exp: -12, sym: 'p' },
+];
+
 export function formatTickValue(
   value: number,
   format: AxisConfig['tickFormat'],
@@ -138,8 +172,32 @@ export function formatTickValue(
   scale: AxisScale,
 ): string {
   if (!Number.isFinite(value)) return '';
+  if (scale === 'date') {
+    const d = new Date(value);
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+  if (scale === 'time') {
+    if (value >= 1e9) {
+      const d = new Date(value);
+      if (!Number.isNaN(d.getTime())) return d.toISOString().slice(11, 19);
+    }
+    const hrs = Math.floor(value / 3600);
+    const mins = Math.floor((value % 3600) / 60);
+    const secs = Math.floor(value % 60);
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
   if (format === 'percent') return `${(value * 100).toFixed(decimals)}%`;
   if (format === 'fixed') return value.toFixed(decimals);
+  if (format === 'engineering') {
+    if (value === 0) return '0';
+    const absV = Math.abs(value);
+    const exp3 = Math.floor(Math.log10(absV) / 3) * 3;
+    const clampedExp = Math.max(-12, Math.min(12, exp3));
+    const entry = SI_PREFIXES.find((p) => p.exp === clampedExp);
+    const scaled = value / Math.pow(10, clampedExp);
+    const numStr = Number(scaled.toPrecision(Math.max(2, decimals + 1))).toString();
+    return `${numStr}${entry?.sym ?? `e${clampedExp}`}`;
+  }
   if (format === 'scientific' || (scale === 'log' && (Math.abs(value) >= 1e4 || (Math.abs(value) > 0 && Math.abs(value) < 1e-2)))) {
     return value.toExponential(Math.min(decimals, 2));
   }

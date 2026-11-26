@@ -104,11 +104,18 @@ export type GraphType =
   | 'bubble'
   | 'vector'
   | 'streamline'
+  | 'pareto'
+  | 'strip'
+  | 'pp_plot'
+  | 'rose'
+  | 'residuals'
+  | 'bode'
+  | 'nyquist'
   | 'pie'
   | 'doughnut';
 
 export type AxisScale = 'linear' | 'log' | 'date' | 'time' | 'category';
-export type TickFormat = 'auto' | 'scientific' | 'fixed' | 'percent';
+export type TickFormat = 'auto' | 'scientific' | 'engineering' | 'fixed' | 'percent';
 
 export interface AxisConfig {
   id: string;
@@ -193,6 +200,7 @@ export interface GraphAnnotation {
   fontSize?: number;
   lineWidth?: number;
   normalized?: boolean;
+  locked?: boolean;
 }
 
 export interface GraphLayer {
@@ -413,6 +421,7 @@ export type DocumentKind =
   | 'matrix'
   | 'image'
   | 'figure'
+  | 'workflow'
   | 'analysis'
   | 'report'
   | 'script';
@@ -434,6 +443,29 @@ export interface ProjectSettings {
   autosaveIntervalSec: number;
 }
 
+export interface WorkflowStepSpec {
+  id: string;
+  kind: 'source' | 'clean' | 'transform' | 'fit' | 'peaks' | 'fft' | 'stats' | 'plot';
+  title: string;
+  params: Record<string, string | number | boolean>;
+  status?: 'idle' | 'done' | 'error';
+  lastOutput?: string;
+}
+
+export interface WorkflowDocument {
+  id: string;
+  name: string;
+  folderId?: string;
+  sourceWorkbookId: string;
+  sourceSheetId: string;
+  xColId?: string;
+  yColId?: string;
+  steps: WorkflowStepSpec[];
+  lastRunAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface GraphoraProject {
   formatVersion: '1.0.0';
   appVersion: string;
@@ -452,6 +484,7 @@ export interface GraphoraProject {
   analyses: AnalysisResultDocument[];
   reports: ReportDocument[];
   scripts: ScriptDocument[];
+  workflows?: WorkflowDocument[];
   templates: TemplatePreset[];
   history: AnalysisHistoryEntry[];
   settings: ProjectSettings;
@@ -465,6 +498,9 @@ export interface ShortcutMap {
   importData: string;
   newPlot: string;
   curveFit: string;
+  commandPalette?: string;
+  newWorkbook?: string;
+  exportGraph?: string;
 }
 
 export interface AppPreferences {

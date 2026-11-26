@@ -294,6 +294,7 @@ export const CalculatorAndUnitsModal: React.FC<{ onClose: () => void }> = ({ onC
   const [variable, setVariable] = useState('x');
   const [lowerLimit, setLowerLimit] = useState('');
   const [upperLimit, setUpperLimit] = useState('');
+  const [limitPoint, setLimitPoint] = useState('0');
   const [subsJson, setSubsJson] = useState('');
   const [calcRes, setCalcRes] = useState<{ result: string; latex: string; numericValue: number | null } | null>(null);
   const [calcHistory, setCalcHistory] = useState<string[]>([]);
@@ -327,6 +328,7 @@ export const CalculatorAndUnitsModal: React.FC<{ onClose: () => void }> = ({ onC
         variable,
         lowerLimit,
         upperLimit,
+        point: limitPoint,
         substitutions,
       });
       setCalcRes(res);
@@ -430,6 +432,8 @@ export const CalculatorAndUnitsModal: React.FC<{ onClose: () => void }> = ({ onC
                       <option value="diff">Differentiate</option>
                       <option value="integrate">Integrate</option>
                       <option value="solve">Solve (= 0)</option>
+                      <option value="limit">Limit (x -&gt; pt)</option>
+                      <option value="series">Taylor Series</option>
                       <option value="substitute">Substitute</option>
                     </select>
                   </div>
@@ -446,6 +450,12 @@ export const CalculatorAndUnitsModal: React.FC<{ onClose: () => void }> = ({ onC
                   <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
                     <input className="input mono" placeholder="Lower (optional)" value={lowerLimit} onChange={(e) => setLowerLimit(e.target.value)} />
                     <input className="input mono" placeholder="Upper (optional)" value={upperLimit} onChange={(e) => setUpperLimit(e.target.value)} />
+                  </div>
+                )}
+                {(op === 'limit' || op === 'series') && (
+                  <div className="prop-row">
+                    <label className="prop-label">{op === 'limit' ? 'Approaching Point (0, oo, -oo)' : 'Expansion Point x0'}</label>
+                    <input className="input mono" value={limitPoint} onChange={(e) => setLimitPoint(e.target.value)} />
                   </div>
                 )}
                 {(op === 'evaluate' || op === 'substitute') && (
@@ -532,7 +542,8 @@ export const AdvancedAnalyticsModal: React.FC<{ onClose: () => void }> = ({ onCl
   const sheet = wb?.sheets.find((s) => s.id === wb.activeSheetId) ?? wb?.sheets[0];
 
   const [tab, setTab] = useState<'regression' | 'montecarlo'>('regression');
-  const [regMethod, setRegMethod] = useState<'multiple_ols' | 'robust_huber'>('multiple_ols');
+  const [regMethod, setRegMethod] = useState<'multiple_ols' | 'robust_huber' | 'ridge' | 'lasso'>('multiple_ols');
+  const [regAlpha, setRegAlpha] = useState(1.0);
   const [yColId, setYColId] = useState(sheet?.columns.find((c) => c.role === 'Y')?.id ?? sheet?.columns[1]?.id ?? '');
   const [predictorIds, setPredictorIds] = useState<string[]>(() => (sheet?.columns[0] ? [sheet.columns[0].id] : []));
   const [regResult, setRegResult] = useState<Record<string, unknown> | null>(null);
@@ -559,6 +570,7 @@ export const AdvancedAnalyticsModal: React.FC<{ onClose: () => void }> = ({ onCl
         predictors: preds.map((c) => c.values),
         predictorNames: preds.map((c) => c.name),
         y: yCol.values,
+        alpha: regAlpha,
       });
       setRegResult(res);
       const doc = addAnalysisResult({
@@ -629,9 +641,24 @@ export const AdvancedAnalyticsModal: React.FC<{ onClose: () => void }> = ({ onCl
                 <div>
                   <label className="prop-label">Method</label>
                   <select className="select" value={regMethod} onChange={(e) => setRegMethod(e.target.value as typeof regMethod)}>
-                    <option value="multiple_ols">Multiple OLS (VIF & Durbin-Watson)</option>
+                    <option value="multiple_ols">Multiple OLS (VIF &amp; Durbin-Watson)</option>
                     <option value="robust_huber">Robust Huber Regression</option>
+                    <option value="ridge">Ridge L2 Regression</option>
+                    <option value="lasso">Lasso L1 Regression</option>
                   </select>
+                  {(regMethod === 'ridge' || regMethod === 'lasso') && (
+                    <div style={{ marginTop: 6 }}>
+                      <label className="prop-label">Regularization α</label>
+                      <input
+                        className="input mono"
+                        type="number"
+                        step="0.1"
+                        min={0.0001}
+                        value={regAlpha}
+                        onChange={(e) => setRegAlpha(Math.max(0.0001, Number(e.target.value) || 1.0))}
+                      />
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="prop-label">Target Y Column</label>

@@ -52,6 +52,8 @@ const MatrixCellInput: React.FC<{ value: number; onCommit: (val: number) => void
 export const MatrixView: React.FC<Props> = ({ matrix }) => {
   const { updateProject, addGraph, addWorkbook, appendHistory, logConsole } = useAppStore();
   const [expr, setExpr] = useState('z * 1.0');
+  const [linalgRes, setLinalgRes] = useState<string | null>(null);
+  const [bVecText, setBVecText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -118,6 +120,21 @@ export const MatrixView: React.FC<Props> = ({ matrix }) => {
           ],
         });
         logConsole('success', `Converted matrix '${matrix.name}' to XYZ workbook (${res.x.length} rows).`);
+      } else if (operation === 'linalg') {
+        const out = res as unknown as Record<string, unknown>;
+        const subOp = String(extra.subOp || '');
+        if (subOp === 'determinant') {
+          setLinalgRes(`det=${Number(out.determinant).toPrecision(5)}, trace=${Number(out.trace).toPrecision(5)}, rank=${out.rank}, ||A||_F=${Number(out.frobeniusNorm).toPrecision(5)}`);
+        } else if (subOp === 'eigen') {
+          setLinalgRes(`Rank=${out.rank} | Eigenvalues: ${(out.eigenvaluesFormatted as string[] || []).slice(0, 8).join(', ')}`);
+        } else if (subOp === 'svd') {
+          setLinalgRes(`Rank=${out.rank}, cond=${out.conditionNumber !== null ? Number(out.conditionNumber).toPrecision(4) : 'inf'} | σ: ${(out.singularValues as number[] || []).slice(0, 6).map((v) => v.toPrecision(4)).join(', ')}`);
+        } else if (subOp === 'solve') {
+          setLinalgRes(`Solution x: [${(out.solution as number[] || []).slice(0, 8).map((v) => v.toPrecision(5)).join(', ')}] (||Ax-b||=${Number(out.residualNorm).toExponential(2)})`);
+        } else if (subOp === 'inverse' && Array.isArray(out.data)) {
+          setLinalgRes(`Computed ${out.usedPseudoinverse ? 'Moore-Penrose pseudoinverse' : 'matrix inverse'} (det=${Number(out.determinant).toPrecision(4)}). Matrix updated.`);
+          mutateMatrix((m) => ({ ...m, data: out.data as number[][], updatedAt: new Date().toISOString() }));
+        }
       } else if (res.data) {
         mutateMatrix((m) => ({
           ...m,
@@ -188,6 +205,33 @@ export const MatrixView: React.FC<Props> = ({ matrix }) => {
         <button className="btn" disabled={busy} onClick={() => runMatrixOp('to_xyz')}>
           <Grid3X3 size={13} /> To XYZ Workbook
         </button>
+        <button className="btn" disabled={busy} onClick={() => runMatrixOp('linalg', { subOp: 'determinant' })}>Det/Rank</button>
+        <button className="btn" disabled={busy} onClick={() => runMatrixOp('linalg', { subOp: 'eigen' })}>Eigen</button>
+        <button className="btn" disabled={busy} onClick={() => runMatrixOp('linalg', { subOp: 'svd' })}>SVD</button>
+        <button className="btn" disabled={busy} onClick={() => runMatrixOp('linalg', { subOp: 'inverse' })}>Inverse</button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <input
+            className="input mono"
+            style={{ width: 95, height: 26 }}
+            value={bVecText}
+            onChange={(e) => setBVecText(e.target.value)}
+            placeholder="b: 1,0,..."
+          />
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              const b = bVecText
+                .split(',')
+                .map((s) => Number(s.trim()))
+                .filter((v) => Number.isFinite(v));
+              const fallback = Array.from({ length: matrix.rows }, (_, i) => (i === 0 ? 1 : 0));
+              runMatrixOp('linalg', { subOp: 'solve', bVector: b.length === matrix.rows ? b : fallback });
+            }}
+          >
+            Ax=b
+          </button>
+        </div>
 
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 6 }}>
           <Calculator size={13} />
@@ -217,6 +261,7 @@ export const MatrixView: React.FC<Props> = ({ matrix }) => {
       </div>
 
       {error && <div className="alert alert-error" style={{ margin: 8 }}>{error}</div>}
+      {linalgRes && <div className="alert alert-info mono" style={{ margin: '6px 8px 0' }}>{linalgRes}</div>}
 
       {/* Bounds bar */}
       <div

@@ -74,6 +74,8 @@ export interface RibbonActions {
   openAdvancedAnalytics: () => void;
   openBatchAnalysis: () => void;
   openCalculatorUnits: () => void;
+  openNumericalSolver: (mode: 'ode' | 'sweep' | 'root' | 'minimize') => void;
+  openLabTemplates: () => void;
   openDataExplorer: () => void;
   openKnifeEdgeLab: () => void;
   openUncertaintyCalc: () => void;
@@ -83,6 +85,7 @@ export interface RibbonActions {
   openImageImport: () => void;
   openPlotDigitizer: () => void;
   newFigureStudio: () => void;
+  newWorkflow: () => void;
   newReport: () => void;
   newScript: () => void;
   saveCurrentAsTemplate: () => void;
@@ -263,7 +266,13 @@ export const CommandRibbon: React.FC<Props> = ({
                 <Layers size={15} /> Batch Analysis
               </button>
               <button className="tool-btn" onClick={actions.openCalculatorUnits}>
-                <Calculator size={15} /> Calculator & Units
+                <Calculator size={15} /> Calculator &amp; Units
+              </button>
+              <button className="tool-btn" onClick={() => actions.openNumericalSolver('ode')}>
+                <Cpu size={15} /> ODE / Root Solver
+              </button>
+              <button className="tool-btn" onClick={() => actions.openNumericalSolver('sweep')}>
+                <Activity size={15} /> Parameter Sweep
               </button>
               <button className="tool-btn" onClick={actions.openKnifeEdgeLab}>
                 <Zap size={15} /> Knife-Edge Laser Lab
@@ -334,6 +343,12 @@ export const CommandRibbon: React.FC<Props> = ({
           <div className="ribbon-group">
             <button className="tool-btn primary" onClick={actions.newFigureStudio}>
               <LayoutGrid size={15} /> Figure Composition Studio
+            </button>
+            <button className="tool-btn" onClick={actions.newWorkflow}>
+              <Layers size={15} /> Visual Workflow Builder
+            </button>
+            <button className="tool-btn" onClick={actions.openLabTemplates}>
+              <Compass size={15} /> Experiment Labs
             </button>
             <button className="tool-btn" onClick={actions.openCalculatorUnits}>
               <Calculator size={15} /> Calculator & Units

@@ -247,10 +247,50 @@ def _read_xlsx_sheets(raw_bytes: bytes) -> dict[str, list[list[Any]]]:
                                 row_vals[col_idx] = num_txt
                     if max_col >= 0:
                         rows.append([row_vals.get(i) for i in range(max_col + 1)])
-                sheets[title] = rows
+        sheets[title] = rows
         if not sheets:
             raise ValidationError("XLSX file contains no readable worksheets.")
         return sheets
+
+
+def _read_xml_table(raw_bytes: bytes) -> list[list[Any]]:
+    """Parse structured tabular XML documents (<rows><row>...</row></rows> or record lists)."""
+    try:
+        root = ET.fromstring(raw_bytes.decode("utf-8", errors="replace"))
+    except ET.ParseError as exc:
+        raise ValidationError(f"Invalid XML file: {exc}") from exc
+
+    records = [el for el in list(root) if list(el) or el.attrib]
+    if len(records) == 1 and len(list(records[0])) > 1:
+        # Handle wrapper like <dataset><records><record>...</record>...</records></dataset>
+        nested = [el for el in list(records[0]) if list(el) or el.attrib]
+        if nested:
+            records = nested
+
+    if not records:
+        raise ValidationError("No repeating data records were found inside the XML document.")
+
+    keys: list[str] = []
+    seen: set[str] = set()
+    parsed_dicts: list[dict[str, Any]] = []
+    for rec in records:
+        row_dict: dict[str, Any] = {}
+        for k, v in rec.attrib.items():
+            if k not in seen:
+                seen.add(k)
+                keys.append(k)
+            row_dict[k] = v
+        for child in list(rec):
+            tag = child.tag.split("}")[-1]
+            if tag not in seen:
+                seen.add(tag)
+                keys.append(tag)
+            row_dict[tag] = (child.text or "").strip() if child.text is not None else ""
+        parsed_dicts.append(row_dict)
+
+    if not keys:
+        return [["Value"]] + [[(r.text or "").strip()] for r in records]
+    return [keys] + [[rd.get(k) for k in keys] for rd in parsed_dicts]
 
 
 def inspect_and_import(payload: dict[str, Any]) -> dict[str, Any]:
@@ -279,11 +319,13 @@ def inspect_and_import(payload: dict[str, Any]) -> dict[str, Any]:
     if source_type == "auto":
         if ext in {".xlsx"}:
             source_type = "xlsx"
+        elif ext in {".xml"}:
+            source_type = "xml"
         elif ext in {".json"}:
             source_type = "json"
         elif ext in {".tsv"}:
             source_type = "tsv"
-        elif ext in {".txt", ".dat"}:
+        elif ext in {".txt", ".dat", ".asc"}:
             source_type = "txt"
         else:
             source_type = "csv"
@@ -304,6 +346,12 @@ def inspect_and_import(payload: dict[str, Any]) -> dict[str, Any]:
         raw_rows = sheets[selected_sheet]
         detected_encoding = "xlsx-xml"
         detected_delimiter = "excel-cell"
+        if detected_decimal == "auto":
+            detected_decimal = "."
+    elif source_type == "xml":
+        raw_rows = _read_xml_table(raw_bytes)
+        detected_encoding = "xml-utf8"
+        detected_delimiter = "xml-record"
         if detected_decimal == "auto":
             detected_decimal = "."
     elif source_type == "json":
@@ -341,11 +389,15 @@ def inspect_and_import(payload: dict[str, Any]) -> dict[str, Any]:
         skip_rows = int(payload.get("skipRows") or 0)
         if skip_rows > 0:
             all_lines = all_lines[skip_rows:]
-        non_empty_lines = [ln for ln in all_lines if ln.strip() and not ln.lstrip().startswith("#")]
+        non_empty_lines = [
+            ln
+            for ln in all_lines
+            if ln.strip() and not ln.lstrip().startswith(("#", ";", "%", "//"))
+        ]
         if len(non_empty_lines) < len(all_lines):
             skipped_comments = len(all_lines) - len(non_empty_lines)
             if skipped_comments > 0:
-                warnings.append(f"Skipped {skipped_comments} blank or '#' comment lines.")
+                warnings.append(f"Skipped {skipped_comments} blank or comment header lines.")
 
         if detected_delimiter == "auto":
             detected_delimiter = "\t" if source_type == "tsv" else _detect_delimiter(non_empty_lines[:25])
@@ -456,3 +508,27 @@ def inspect_and_import(payload: dict[str, Any]) -> dict[str, Any]:
 def excel_serial_to_iso(serial: float) -> str:
     """Convert an Excel serial date number into ISO-8601 string."""
     return (EXCEL_EPOCH + timedelta(days=serial)).isoformat()
+
+
+def import_batch(payload: dict[str, Any]) -> dict[str, Any]:
+    """Import multiple file payloads in a single kernel call cleanly."""
+    files = payload.get("files") or []
+    if not isinstance(files, list) or not files:
+        raise ValidationError("Expected a non-empty 'files' array for batch import.")
+
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for idx, item in enumerate(files):
+        if not isinstance(item, dict):
+            continue
+        merged = {
+            **{k: v for k, v in payload.items() if k != "files"},
+            **item,
+            "previewOnly": False,
+        }
+        res = inspect_and_import(merged)
+        results.append(res)
+        for w in res.get("warnings") or []:
+            warnings.append(f"[{res.get('fileName', f'File {idx+1}')}] {w}")
+
+    return {"files": results, "count": len(results), "warnings": warnings}

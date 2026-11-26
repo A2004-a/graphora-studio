@@ -15,10 +15,11 @@ from .data_explorer import explore_worksheet
 from .exporter import export_graph_or_figure, export_workbook_data
 from .fft_signal import compute_fft
 from .fitting import fit_curve
-from .image_ops import analyze_image_roi, inspect_image, process_image
-from .importer import inspect_and_import
+from .image_ops import analyze_image_roi, auto_digitize_curve, detect_image_particles, inspect_image, process_image
+from .importer import import_batch, inspect_and_import
 from .lab_physics import analyze_knife_edge_beam, propagate_uncertainty
 from .matrix_ops import process_matrix
+from .numerical_lab import run_numerical_solver
 from .peaks import analyze_peaks
 from .regression_advanced import (
     compare_datasets,
@@ -35,6 +36,7 @@ from .validation import ValidationError
 
 ROUTES: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "/api/v1/import": inspect_and_import,
+    "/api/v1/import/batch": import_batch,
     "/api/v1/fit": fit_curve,
     "/api/v1/peaks": analyze_peaks,
     "/api/v1/math": run_math_operation,
@@ -46,6 +48,9 @@ ROUTES: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "/api/v1/image/inspect": inspect_image,
     "/api/v1/image/roi": analyze_image_roi,
     "/api/v1/image/process": process_image,
+    "/api/v1/image/particles": detect_image_particles,
+    "/api/v1/image/auto-digitize": auto_digitize_curve,
+    "/api/v1/numerical": run_numerical_solver,
     "/api/v1/export/graph": export_graph_or_figure,
     "/api/v1/export/data": export_workbook_data,
     "/api/v1/export/report": export_scientific_report,

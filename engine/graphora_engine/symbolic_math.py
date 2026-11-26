@@ -145,6 +145,25 @@ def run_symbolic_math(payload: dict[str, Any]) -> dict[str, Any]:
                 numeric_value = safe_json_float(float(result_expr.evalf()))
         except Exception:
             pass
+    elif op == "limit":
+        pt_raw = str(payload.get("point") if payload.get("point") is not None else "0").strip()
+        if pt_raw.lower() in {"oo", "inf", "+inf"}:
+            pt = sp.oo
+        elif pt_raw.lower() in {"-oo", "-inf"}:
+            pt = -sp.oo
+        else:
+            pt = _safe_parse(pt_raw, sym_names)
+        direction = str(payload.get("direction") or "+-")
+        result_expr = sp.limit(expr, var_sym, pt, dir=direction if direction in {"+", "-", "+-"} else "+-")
+        try:
+            if not result_expr.free_symbols:
+                numeric_value = safe_json_float(float(result_expr.evalf()))
+        except Exception:
+            pass
+    elif op == "series":
+        x0 = float(payload.get("point") if payload.get("point") is not None else 0.0)
+        order = max(2, min(int(payload.get("order") or 6), 12))
+        result_expr = sp.series(expr, var_sym, x0, n=order).removeO()
     else:
         raise ValidationError(f"Unsupported symbolic operation '{op}'.")
 

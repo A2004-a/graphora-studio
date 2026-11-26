@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Code2,
   Copy,
+  Cpu,
   Edit3,
   FileSpreadsheet,
   FileText,
@@ -97,6 +98,13 @@ export const ProjectExplorer: React.FC = () => {
         icon: <Code2 size={13} />,
         items: project.scripts.filter((s) => match(s.name)).map((s) => ({ id: s.id, name: s.name })),
       },
+      {
+        key: 'workflows',
+        label: 'Workflows',
+        kind: 'workflow' as DocumentKind,
+        icon: <Cpu size={13} />,
+        items: (project.workflows ?? []).filter((w) => match(w.name)).map((w) => ({ id: w.id, name: w.name })),
+      },
     ];
   }, [project, q]);
 
@@ -116,6 +124,7 @@ export const ProjectExplorer: React.FC = () => {
       analyses: kind === 'analysis' ? p.analyses.map((x) => (x.id === id ? { ...x, name: trimmed } : x)) : p.analyses,
       reports: kind === 'report' ? p.reports.map((x) => (x.id === id ? { ...x, name: trimmed } : x)) : p.reports,
       scripts: kind === 'script' ? p.scripts.map((x) => (x.id === id ? { ...x, name: trimmed } : x)) : p.scripts,
+      workflows: kind === 'workflow' ? (p.workflows ?? []).map((x) => (x.id === id ? { ...x, name: trimmed } : x)) : p.workflows,
     }));
     setRenamingId(null);
   };
@@ -154,6 +163,7 @@ export const ProjectExplorer: React.FC = () => {
       analyses: kind === 'analysis' ? p.analyses.filter((x) => x.id !== id) : p.analyses,
       reports: kind === 'report' ? p.reports.filter((x) => x.id !== id) : p.reports,
       scripts: kind === 'script' ? p.scripts.filter((x) => x.id !== id) : p.scripts,
+      workflows: kind === 'workflow' ? (p.workflows ?? []).filter((x) => x.id !== id) : p.workflows,
     }));
   };
 

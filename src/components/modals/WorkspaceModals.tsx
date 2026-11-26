@@ -146,6 +146,14 @@ export const PlotWizardModal: React.FC<{
                 <option value="step">Step</option>
                 <option value="bubble">Bubble</option>
                 <option value="vector">2D Vector / Quiver</option>
+                <option value="streamline">Streamline Flow</option>
+                <option value="pareto">Pareto Chart</option>
+                <option value="strip">Strip / Swarm</option>
+                <option value="pp_plot">Normal P-P Plot</option>
+                <option value="rose">Wind / Angle Rose</option>
+                <option value="residuals">Residuals Plot</option>
+                <option value="bode">Bode Plot</option>
+                <option value="nyquist">Nyquist Locus</option>
                 <option value="polar">Polar</option>
                 <option value="radar">Radar</option>
                 <option value="ternary">Ternary</option>

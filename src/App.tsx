@@ -7,6 +7,7 @@ import { isTauriRuntime } from './services/engineClient';
 import { DEFAULT_PREFERENCES, saveExportedBinary } from './services/desktopStorage';
 import { AppProvider, useAppStore } from './store/useAppStore';
 import { TitleBar, type QuickCommand } from './components/layout/TitleBar';
+import { CommandPaletteModal } from './components/layout/CommandPaletteModal';
 import { CommandRibbon, type RibbonActions, type RibbonSection } from './components/layout/CommandRibbon';
 import { ProjectExplorer } from './components/layout/ProjectExplorer';
 import { PropertiesInspector } from './components/layout/PropertiesInspector';
@@ -16,9 +17,12 @@ import { GraphView } from './components/graph/GraphView';
 import { MatrixView } from './components/matrix/MatrixView';
 import { ImageAnalysisView } from './components/image/ImageAnalysisView';
 import { FigureStudioView } from './components/figure/FigureStudioView';
+import { WorkflowView } from './components/workflow/WorkflowView';
 import { AnalysisResultView, ReportView, ScriptEditorView } from './components/documents/DocumentViews';
 import { ImportWizardModal } from './components/modals/ImportWizardModal';
 import { FittingModal } from './components/modals/FittingModal';
+import { NumericalSolverModal } from './components/modals/NumericalSolverModal';
+import { ExperimentTemplatesModal } from './components/modals/ExperimentTemplatesModal';
 import {
   FFTModal,
   KnifeEdgeLabModal,
@@ -45,9 +49,12 @@ import {
 type ActiveModal =
   | null
   | { type: 'welcome' }
+  | { type: 'command_palette' }
   | { type: 'import' }
   | { type: 'plot'; chartType?: GraphType }
   | { type: 'templates' }
+  | { type: 'lab_templates' }
+  | { type: 'numerical'; mode: 'ode' | 'sweep' | 'root' | 'minimize' }
   | { type: 'explorer' }
   | { type: 'calc_units' }
   | { type: 'adv_analytics' }
@@ -111,6 +118,7 @@ const WorkbenchShell: React.FC = () => {
     addFigure,
     addReport,
     addScript,
+    addWorkflow,
     addTemplate,
     logConsole,
   } = useAppStore();
@@ -146,6 +154,12 @@ const WorkbenchShell: React.FC = () => {
       } else if (matchesShortcut(e, sc.open)) {
         e.preventDefault();
         triggerOpenProject();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setModal((m) => (m?.type === 'command_palette' ? null : { type: 'command_palette' }));
+      } else if (!isInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setModal({ type: 'export_graph' });
       } else if (!isInput && matchesShortcut(e, sc.undo)) {
         e.preventDefault();
         undo();
@@ -300,6 +314,8 @@ const WorkbenchShell: React.FC = () => {
     openAdvancedAnalytics: () => setModal({ type: 'adv_analytics' }),
     openBatchAnalysis: () => setModal({ type: 'batch' }),
     openCalculatorUnits: () => setModal({ type: 'calc_units' }),
+    openNumericalSolver: (mode) => setModal({ type: 'numerical', mode }),
+    openLabTemplates: () => setModal({ type: 'lab_templates' }),
     openDataExplorer: () => setModal({ type: 'explorer' }),
     openKnifeEdgeLab: () => setModal({ type: 'knife_edge' }),
     openUncertaintyCalc: () => setModal({ type: 'uncertainty' }),
@@ -365,6 +381,27 @@ const WorkbenchShell: React.FC = () => {
         updatedAt: now,
       });
     },
+    newWorkflow: () => {
+      const wb = activeWorkbook ?? project.workbooks[0];
+      const sh = wb?.sheets[0];
+      const now = new Date().toISOString();
+      addWorkflow({
+        id: `wf-${crypto.randomUUID().slice(0, 8)}`,
+        name: `Workflow ${(project.workflows?.length ?? 0) + 1}`,
+        sourceWorkbookId: wb?.id ?? '',
+        sourceSheetId: sh?.id ?? '',
+        xColId: sh?.columns[0]?.id,
+        yColId: sh?.columns[1]?.id ?? sh?.columns[0]?.id,
+        steps: [
+          { id: `step-${crypto.randomUUID().slice(0, 6)}`, kind: 'clean', title: 'Impute Missing & Deduplicate', params: { method: 'linear', removeDuplicates: true }, status: 'idle' },
+          { id: `step-${crypto.randomUUID().slice(0, 6)}`, kind: 'transform', title: 'Signal Smooth (SavGol)', params: { operation: 'smooth', method: 'savgol', windowLength: 7 }, status: 'idle' },
+          { id: `step-${crypto.randomUUID().slice(0, 6)}`, kind: 'stats', title: 'Statistical Diagnostics', params: { testType: 'descriptive' }, status: 'idle' },
+          { id: `step-${crypto.randomUUID().slice(0, 6)}`, kind: 'plot', title: 'Create Output Plot', params: { chartType: 'line_symbol' }, status: 'idle' },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      });
+    },
     newReport: () => {
       addReport({
         id: `rep-${crypto.randomUUID().slice(0, 8)}`,
@@ -410,6 +447,10 @@ const WorkbenchShell: React.FC = () => {
       { id: 'cmd-import', label: 'Import Data (CSV / XLSX / JSON)', category: 'Data', run: actions.openImportWizard },
       { id: 'cmd-explore', label: 'Data Explorer & Compare Datasets', category: 'Data', run: actions.openDataExplorer },
       { id: 'cmd-calc', label: 'Scientific Symbolic Calculator & Unit Converter', category: 'Analysis', run: actions.openCalculatorUnits },
+      { id: 'cmd-ode', label: 'Numerical ODE & Root / Optimization Solver', category: 'Simulation', run: () => actions.openNumericalSolver('ode') },
+      { id: 'cmd-sweep', label: 'Parameter Sweep Simulation Lab', category: 'Simulation', run: () => actions.openNumericalSolver('sweep') },
+      { id: 'cmd-wf', label: 'Visual Workflow Pipeline Builder', category: 'Tools', run: actions.newWorkflow },
+      { id: 'cmd-labtpl', label: 'Experimental Research Lab Templates', category: 'Home', run: actions.openLabTemplates },
       { id: 'cmd-fit', label: 'Curve Fitting Engine', category: 'Analysis', run: actions.openCurveFit },
       { id: 'cmd-adv', label: 'Multiple Regression & Monte Carlo Simulation', category: 'Analysis', run: actions.openAdvancedAnalytics },
       { id: 'cmd-peaks', label: 'Peak Detection & FWHM', category: 'Analysis', run: actions.openPeakAnalyzer },
@@ -505,6 +546,7 @@ const WorkbenchShell: React.FC = () => {
       <TitleBar
         commands={quickCommands}
         onOpenSettings={() => setModal({ type: 'settings' })}
+        onOpenCommandPalette={() => setModal({ type: 'command_palette' })}
         onTriggerOpenFile={triggerOpenProject}
       />
 
@@ -659,6 +701,11 @@ const WorkbenchShell: React.FC = () => {
               const scr = project.scripts.find((x) => x.id === activeTab.docId);
               return scr ? <ScriptEditorView script={scr} /> : null;
             })()}
+
+            {activeTab?.kind === 'workflow' && (() => {
+              const wf = (project.workflows ?? []).find((x) => x.id === activeTab.docId);
+              return wf ? <WorkflowView workflow={wf} /> : null;
+            })()}
           </div>
 
           <BottomPanels />
@@ -708,6 +755,9 @@ const WorkbenchShell: React.FC = () => {
       {modal?.type === 'signal_adv' && <SignalAnalysisModal onClose={() => setModal(null)} />}
       {modal?.type === 'batch' && <BatchAnalysisModal onClose={() => setModal(null)} />}
       {modal?.type === 'templates' && <TemplatesModal onClose={() => setModal(null)} />}
+      {modal?.type === 'lab_templates' && <ExperimentTemplatesModal onClose={() => setModal(null)} />}
+      {modal?.type === 'numerical' && <NumericalSolverModal initialMode={modal.mode} onClose={() => setModal(null)} />}
+      {modal?.type === 'command_palette' && <CommandPaletteModal commands={quickCommands} onClose={() => setModal(null)} />}
       {modal?.type === 'export_graph' && <ExportGraphModal onClose={() => setModal(null)} />}
       {modal?.type === 'settings' && <SettingsModal onClose={() => setModal(null)} />}
     </div>

@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 from scipy import stats
-from sklearn.linear_model import HuberRegressor
+from sklearn.linear_model import HuberRegressor, Lasso, Ridge
 
 from .symbolic_math import _safe_parse
 from .validation import ValidationError, align_xy_pairs, safe_json_float, safe_json_list
@@ -58,6 +58,31 @@ def run_advanced_regression(payload: dict[str, Any]) -> dict[str, Any]:
             "yPredicted": safe_json_list(y_pred),
             "residuals": safe_json_list(residuals),
             "assumptions": "Huber loss downweights Y-space outliers automatically without dropping rows.",
+        }
+
+    if method in {"ridge", "lasso"}:
+        alpha = max(1e-6, float(payload.get("alpha") if payload.get("alpha") is not None else 1.0))
+        reg = Ridge(alpha=alpha) if method == "ridge" else Lasso(alpha=alpha, max_iter=5000)
+        reg.fit(X, y)
+        y_pred = reg.predict(X)
+        residuals = y - y_pred
+        sse = float(np.sum(residuals ** 2))
+        sst = float(np.sum((y - np.mean(y)) ** 2))
+        r2 = 1.0 - sse / sst if sst > 0 else 1.0
+        rmse = math.sqrt(sse / n)
+        coeffs = [{"name": "Intercept", "estimate": safe_json_float(reg.intercept_), "stdError": None, "tStat": None, "pValue": None, "vif": None}]
+        for idx, nm in enumerate(predictor_names):
+            coeffs.append({"name": nm, "estimate": safe_json_float(reg.coef_[idx]), "stdError": None, "tStat": None, "pValue": None, "vif": None})
+        return {
+            "method": method,
+            "alpha": safe_json_float(alpha),
+            "n": int(n),
+            "rSquared": safe_json_float(r2),
+            "rmse": safe_json_float(rmse),
+            "coefficients": coeffs,
+            "yPredicted": safe_json_list(y_pred),
+            "residuals": safe_json_list(residuals),
+            "assumptions": f"{'L2 Ridge' if method == 'ridge' else 'L1 Lasso'} shrinkage (alpha={alpha}) reduces variance under collinearity.",
         }
 
     # Multiple OLS with full inference & diagnostics
@@ -114,6 +139,17 @@ def run_advanced_regression(payload: dict[str, Any]) -> dict[str, Any]:
     f_stat = (ssr / p) / max(mse, 1e-15)
     f_p = float(1.0 - stats.f.cdf(f_stat, p, dof))
 
+    # Leverage h_ii, Cook's Distance, and 95% Confidence / Prediction Intervals
+    xtx_inv = np.linalg.pinv(X_design.T @ X_design)
+    leverage = np.einsum("ij,jk,ik->i", X_design, xtx_inv, X_design)
+    leverage_clipped = np.clip(leverage, 0.0, 0.999999)
+    cooks_d = (residuals ** 2 / max((p + 1) * mse, 1e-15)) * (leverage_clipped / np.maximum((1.0 - leverage_clipped) ** 2, 1e-12))
+    high_influence = [int(i) for i, d in enumerate(cooks_d) if d > (4.0 / n)]
+
+    t_crit = float(stats.t.ppf(0.975, dof))
+    se_mean = np.sqrt(np.maximum(mse * leverage_clipped, 0.0))
+    se_pred = np.sqrt(np.maximum(mse * (1.0 + leverage_clipped), 0.0))
+
     return {
         "method": "multiple_ols",
         "n": int(n),
@@ -124,6 +160,14 @@ def run_advanced_regression(payload: dict[str, Any]) -> dict[str, Any]:
         "fStatistic": safe_json_float(f_stat),
         "fPValue": safe_json_float(f_p),
         "durbinWatson": safe_json_float(dw),
+        "maxCooksD": safe_json_float(np.max(cooks_d)),
+        "highInfluenceIndices": high_influence,
+        "leverage": safe_json_list(leverage),
+        "cooksDistance": safe_json_list(cooks_d),
+        "ci95Lower": safe_json_list(y_pred - t_crit * se_mean),
+        "ci95Upper": safe_json_list(y_pred + t_crit * se_mean),
+        "pi95Lower": safe_json_list(y_pred - t_crit * se_pred),
+        "pi95Upper": safe_json_list(y_pred + t_crit * se_pred),
         "coefficients": coeffs,
         "yPredicted": safe_json_list(y_pred),
         "residuals": safe_json_list(residuals),

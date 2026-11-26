@@ -147,6 +147,7 @@ export function createEmptyProject(name = 'Untitled Experiment'): GraphoraProjec
     analyses: [],
     reports: [],
     scripts: [],
+    workflows: [],
     templates: [],
     history: [],
     settings: {
@@ -199,7 +200,14 @@ export function deserializeProject(rawJson: string): {
   } else {
     warnings.push('Project file lacks an integrity checksum.');
   }
-  return { project: parsed, checksumValid, warnings };
+  return {
+    project: {
+      ...parsed,
+      workflows: parsed.workflows ?? [],
+    },
+    checksumValid,
+    warnings,
+  };
 }
 
 export function createGraphTemplate(

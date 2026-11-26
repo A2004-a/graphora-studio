@@ -37,6 +37,14 @@ const ALL_GRAPH_TYPES: { id: GraphType; label: string }[] = [
   { id: 'step', label: 'Step Plot' },
   { id: 'bubble', label: 'Bubble Plot' },
   { id: 'vector', label: '2D Vector / Quiver' },
+  { id: 'streamline', label: 'Streamline Flow' },
+  { id: 'pareto', label: 'Pareto Chart' },
+  { id: 'strip', label: 'Strip / Swarm' },
+  { id: 'pp_plot', label: 'Normal P-P Plot' },
+  { id: 'rose', label: 'Wind / Angle Rose' },
+  { id: 'residuals', label: 'Residuals Plot' },
+  { id: 'bode', label: 'Bode Plot' },
+  { id: 'nyquist', label: 'Nyquist Locus' },
   { id: 'polar', label: 'Polar' },
   { id: 'radar', label: 'Radar' },
   { id: 'ternary', label: 'Ternary' },
@@ -528,8 +536,55 @@ export const PropertiesInspector: React.FC = () => {
                       <option value="auto">Automatic</option>
                       <option value="fixed">Fixed Decimals</option>
                       <option value="scientific">Scientific (1e+x)</option>
+                      <option value="engineering">Engineering (SI)</option>
                       <option value="percent">Percent (%)</option>
                     </select>
+                  </div>
+                  <div className="prop-row-inline">
+                    <label className="prop-label">Minor Gridlines</label>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activeAxis.minorGridlines)}
+                      onChange={(e) =>
+                        patchGraph((g) => ({
+                          ...g,
+                          axes: g.axes.map((a) => (a.id === activeAxis.id ? { ...a, minorGridlines: e.target.checked } : a)),
+                        }))
+                      }
+                    />
+                  </div>
+                  <div className="prop-row">
+                    <label className="prop-label">Tick Rotation (°)</label>
+                    <input
+                      className="input mono"
+                      type="number"
+                      min={-90}
+                      max={90}
+                      value={activeAxis.tickRotation ?? 0}
+                      onChange={(e) =>
+                        patchGraph((g) => ({
+                          ...g,
+                          axes: g.axes.map((a) => (a.id === activeAxis.id ? { ...a, tickRotation: Number(e.target.value) || 0 } : a)),
+                        }))
+                      }
+                    />
+                  </div>
+                  <div className="prop-row-inline">
+                    <label className="prop-label">Visual Axis Break (//)</label>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activeAxis.axisBreak?.enabled)}
+                      onChange={(e) =>
+                        patchGraph((g) => ({
+                          ...g,
+                          axes: g.axes.map((a) =>
+                            a.id === activeAxis.id
+                              ? { ...a, axisBreak: { enabled: e.target.checked, start: a.axisBreak?.start ?? 0, end: a.axisBreak?.end ?? 1 } }
+                              : a,
+                          ),
+                        }))
+                      }
+                    />
                   </div>
                 </div>
               )}
@@ -709,6 +764,63 @@ export const PropertiesInspector: React.FC = () => {
                         }
                       />
                     </div>
+                    <div className="prop-row-inline">
+                      <label className="prop-label">Lock Position</label>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(ann.locked)}
+                        onChange={(e) =>
+                          patchGraph((g) => ({
+                            ...g,
+                            annotations: g.annotations.map((a) => (a.id === ann.id ? { ...a, locked: e.target.checked } : a)),
+                          }))
+                        }
+                      />
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 6 }}>
+                      <div>
+                        <label className="prop-label">X</label>
+                        <input
+                          className="input mono"
+                          type="number"
+                          step="any"
+                          value={ann.x}
+                          disabled={Boolean(ann.locked)}
+                          onChange={(e) =>
+                            patchGraph((g) => ({
+                              ...g,
+                              annotations: g.annotations.map((a) => (a.id === ann.id ? { ...a, x: Number(e.target.value) || 0 } : a)),
+                            }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="prop-label">Y</label>
+                        <input
+                          className="input mono"
+                          type="number"
+                          step="any"
+                          value={ann.y}
+                          disabled={Boolean(ann.locked)}
+                          onChange={(e) =>
+                            patchGraph((g) => ({
+                              ...g,
+                              annotations: g.annotations.map((a) => (a.id === ann.id ? { ...a, y: Number(e.target.value) || 0 } : a)),
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                    <button
+                      className="btn btn-danger"
+                      style={{ marginTop: 8, width: '100%' }}
+                      onClick={() => {
+                        patchGraph((g) => ({ ...g, annotations: g.annotations.filter((a) => a.id !== ann.id) }));
+                        setSelectedObject(null);
+                      }}
+                    >
+                      Delete Annotation
+                    </button>
                   </div>
                 );
               })()}

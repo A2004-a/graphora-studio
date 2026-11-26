@@ -115,7 +115,7 @@ def analyze_knife_edge_beam(payload: dict[str, Any]) -> dict[str, Any]:
 
     x_grid = np.linspace(float(x[0]), float(x[-1]), 300)
 
-    return {
+    out: dict[str, Any] = {
         "axisLabel": payload.get("axisLabel") or "X",
         "positionUnit": pos_unit,
         "powerUnit": pow_unit,
@@ -155,6 +155,38 @@ def analyze_knife_edge_beam(payload: dict[str, Any]) -> dict[str, Any]:
             "gaussianDerivative": safe_json_list(gauss_deriv_model(x_grid, *popt_g)),
         },
     }
+
+    # Optional Orthogonal Y-Axis Knife-Edge Scan -> Ellipticity & 2D Spot Matrix
+    if payload.get("positionY") and payload.get("powerY"):
+        y_res = analyze_knife_edge_beam(
+            {
+                "positions": payload["positionY"],
+                "powers": payload["powerY"],
+                "positionUnit": pos_unit,
+                "powerUnit": pow_unit,
+                "axisLabel": "Y",
+            }
+        )
+        wx = w_erf
+        wy = float(y_res["erfModel"]["beamRadius_1e2"])
+        ellip = min(wx, wy) / max(wx, wy, 1e-12)
+        x0_c = float(popt_erf[2])
+        y0_c = float(y_res["erfModel"]["centerPosition"])
+        span_2d = 2.0 * max(wx, wy, 0.5)
+        gx_2d = np.linspace(x0_c - span_2d, x0_c + span_2d, 24)
+        gy_2d = np.linspace(y0_c - span_2d, y0_c + span_2d, 24)
+        GX, GY = np.meshgrid(gx_2d, gy_2d)
+        fluence = np.exp(-2.0 * (((GX - x0_c) ** 2) / max(wx ** 2, 1e-12) + ((GY - y0_c) ** 2) / max(wy ** 2, 1e-12)))
+        out["dualAxis"] = {
+            "yAxisAnalysis": y_res["erfModel"],
+            "ellipticity": safe_json_float(ellip),
+            "meanBeamRadius_1e2": safe_json_float(0.5 * (wx + wy)),
+            "xRange": [safe_json_float(gx_2d[0]), safe_json_float(gx_2d[-1])],
+            "yRange": [safe_json_float(gy_2d[0]), safe_json_float(gy_2d[-1])],
+            "reconstructed2DMatrix": [[safe_json_float(v) for v in row] for row in fluence],
+        }
+
+    return out
 
 
 def propagate_uncertainty(payload: dict[str, Any]) -> dict[str, Any]:

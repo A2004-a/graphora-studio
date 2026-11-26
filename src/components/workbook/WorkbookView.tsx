@@ -28,6 +28,15 @@ import {
   sortWorksheetRows,
 } from '../../core/data/dataEngine';
 import { useAppStore } from '../../store/useAppStore';
+import {
+  computeOutlierIndices,
+  deleteWorksheetColumn,
+  deleteWorksheetRows,
+  insertWorksheetRow,
+  moveWorksheetColumn,
+  renameWorksheetColumn,
+} from '../../core/data/dataEngine';
+import { DataCleaningModal } from './DataCleaningModal';
 
 const ROLES: ColumnRole[] = [
   'X',
@@ -72,7 +81,9 @@ export const WorkbookView: React.FC<Props> = ({
   onQuickPlot,
   onOpenTransform,
 }) => {
-  const { updateProject, setSelectedObject, selectedObject, logConsole } = useAppStore();
+  const { updateProject, setSelectedObject, selectedObject, appendHistory, logConsole } = useAppStore();
+  const [cleanModalOpen, setCleanModalOpen] = useState(false);
+  const [showOutliers, setShowOutliers] = useState(false);
   const sheet =
     workbook.sheets.find((s) => s.id === workbook.activeSheetId) ?? workbook.sheets[0];
 
@@ -199,6 +210,15 @@ export const WorkbookView: React.FC<Props> = ({
     }
     return computeQuickSummary(vals);
   }, [sheet, selectionBounds]);
+
+  const outlierMap = useMemo(() => {
+    const map = new Map<string, Set<number>>();
+    if (!sheet || !showOutliers) return map;
+    for (const c of sheet.columns) {
+      map.set(c.id, computeOutlierIndices(c.values, c.maskedRows));
+    }
+    return map;
+  }, [sheet, showOutliers]);
 
   const handleCopy = useCallback(() => {
     if (!sheet) return;
@@ -484,6 +504,40 @@ export const WorkbookView: React.FC<Props> = ({
         >
           <EyeOff size={13} /> Mask Rows
         </button>
+
+        <button
+          className="btn"
+          onClick={() => mutateSheet((s) => insertWorksheetRow(s, (selStart?.row ?? s.rowCount - 1) + 1))}
+          title="Insert blank row after selection"
+        >
+          + Row
+        </button>
+        <button
+          className="btn"
+          onClick={() => {
+            if (!selectionBounds) return;
+            const rows: number[] = [];
+            for (let r = selectionBounds.r0; r <= selectionBounds.r1; r += 1) rows.push(r);
+            mutateSheet((s) => deleteWorksheetRows(s, rows));
+          }}
+          title="Delete selected row(s)"
+        >
+          - Row
+        </button>
+        <button
+          className="btn"
+          onClick={() => setCleanModalOpen(true)}
+          title="Find & Replace, Duplicate removal, Imputation, Safe Math & Binning"
+        >
+          Clean & Math
+        </button>
+        <button
+          className={`btn ${showOutliers ? 'btn-primary' : ''}`}
+          onClick={() => setShowOutliers((v) => !v)}
+          title="Highlight statistical outliers (IQR 1.5x / |Z| > 3)"
+        >
+          Outliers
+        </button>
         {onOpenTransform && activeCol && (
           <button className="btn" onClick={() => onOpenTransform(sheet.id, activeCol.id)}>
             <Sparkles size={13} /> Transform Column
@@ -677,17 +731,56 @@ export const WorkbookView: React.FC<Props> = ({
                         ))}
                       </select>
                     </div>
-                    <div
-                      style={{
-                        fontWeight: 600,
-                        fontSize: 12,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        marginTop: 2,
-                      }}
-                    >
-                      {col.name}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                      <span
+                        className="mono"
+                        style={{
+                          fontWeight: 600,
+                          fontSize: 12,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          marginTop: 2,
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          const next = window.prompt('Rename column:', col.name);
+                          if (next !== null) mutateSheet((s) => renameWorksheetColumn(s, col.id, next));
+                        }}
+                        title="Double-click to rename column"
+                      >
+                        {col.name}
+                      </span>
+                      {isSelectedCol && (
+                        <div style={{ display: 'inline-flex', gap: 2 }} onClick={(e) => e.stopPropagation()}>
+                          <button
+                            className="icon-btn"
+                            style={{ width: 16, height: 16, fontSize: 10 }}
+                            title="Move column left"
+                            onClick={() => mutateSheet((s) => moveWorksheetColumn(s, col.id, -1))}
+                          >
+                            &lt;
+                          </button>
+                          <button
+                            className="icon-btn"
+                            style={{ width: 16, height: 16, fontSize: 10 }}
+                            title="Move column right"
+                            onClick={() => mutateSheet((s) => moveWorksheetColumn(s, col.id, 1))}
+                          >
+                            &gt;
+                          </button>
+                          {sheet.columns.length > 1 && (
+                            <button
+                              className="icon-btn"
+                              style={{ width: 16, height: 16, fontSize: 10 }}
+                              title="Delete column"
+                              onClick={() => mutateSheet((s) => deleteWorksheetColumn(s, col.id))}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
                       {col.units ? `[${col.units}]` : col.dataType}
@@ -740,9 +833,11 @@ export const WorkbookView: React.FC<Props> = ({
                     const hasFormula = Boolean(col.formulas?.[rowIdx]);
                     const isError = typeof rawVal === 'string' && rawVal.startsWith('#');
 
+                    const isOutlier = showOutliers && (outlierMap.get(col.id)?.has(rowIdx) ?? false);
                     return (
                       <div
                         key={`${col.id}-${rowIdx}`}
+                        title={isOutlier ? 'Flagged potential statistical outlier (1.5x IQR / |Z|>3)' : undefined}
                         onMouseDown={(e) => {
                           if (e.shiftKey) {
                             setSelEnd({ row: rowIdx, col: cIdx });
@@ -774,7 +869,9 @@ export const WorkbookView: React.FC<Props> = ({
                             ? 'var(--bg-selected)'
                             : inSel
                               ? 'var(--accent-soft)'
-                              : 'transparent',
+                              : isOutlier
+                                ? 'rgba(245, 158, 11, 0.16)'
+                                : 'transparent',
                           outline: isPrimary ? '2px solid var(--accent)' : 'none',
                           outlineOffset: -2,
                           color: isError
@@ -950,6 +1047,25 @@ export const WorkbookView: React.FC<Props> = ({
             : `Rows: ${sheet.rowCount} | Cols: ${sheet.columns.length}`}
         </div>
       </div>
+
+      {cleanModalOpen && sheet && (
+        <DataCleaningModal
+          sheet={sheet}
+          onApplySheet={(nextSheet, summary, method) => {
+            mutateSheet(() => nextSheet);
+            appendHistory({
+              operation: 'Data Cleaning',
+              inputSummary: `${workbook.name}/${sheet.name}`,
+              parameters: {},
+              method,
+              resultSummary: summary,
+              outputTargetId: workbook.id,
+            });
+            logConsole('success', summary);
+          }}
+          onClose={() => setCleanModalOpen(false)}
+        />
+      )}
     </div>
   );
 };

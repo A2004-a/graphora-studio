@@ -539,10 +539,32 @@ def fit_curve(payload: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    # Dense preview curve (300 points) for crisp plotting
+    # Dense preview curve (300 points) + numerical 95% Confidence / Prediction bands
     n_grid = int(payload.get("gridPoints") or 300)
     x_grid = np.linspace(float(np.min(x)), float(np.max(x)), max(n_grid, 50))
     y_grid = fn(x_grid, *full_popt)
+
+    ci_lo = ci_hi = pi_lo = pi_hi = None
+    if pcov_free is not None and pcov_free.size > 0 and t_crit is not None and n_free > 0:
+        try:
+            jac = np.zeros((x_grid.size, n_free), dtype=np.float64)
+            for k in range(n_free):
+                step = max(abs(float(popt_free[k])) * 1e-6, 1e-7)
+                p_plus = list(popt_free)
+                p_minus = list(popt_free)
+                p_plus[k] += step
+                p_minus[k] -= step
+                jac[:, k] = (packed_fn(x_grid, *p_plus) - packed_fn(x_grid, *p_minus)) / (2.0 * step)
+            var_mean = np.maximum(np.einsum("ij,jk,ik->i", jac, pcov_free, jac), 0.0)
+            mse_val = sse / max(dof, 1)
+            se_mean = np.sqrt(var_mean)
+            se_pred = np.sqrt(var_mean + mse_val)
+            ci_lo = safe_json_list(y_grid - t_crit * se_mean)
+            ci_hi = safe_json_list(y_grid + t_crit * se_mean)
+            pi_lo = safe_json_list(y_grid - t_crit * se_pred)
+            pi_hi = safe_json_list(y_grid + t_crit * se_pred)
+        except Exception:
+            ci_lo = ci_hi = pi_lo = pi_hi = None
 
     # Derived physical metrics for Gaussian / Lorentzian peaks
     derived_metrics: dict[str, Any] = {}
@@ -579,6 +601,10 @@ def fit_curve(payload: dict[str, Any]) -> dict[str, Any]:
         "curve": {
             "x": safe_json_list(x_grid),
             "y": safe_json_list(y_grid),
+            "ci95Lower": ci_lo,
+            "ci95Upper": ci_hi,
+            "pi95Lower": pi_lo,
+            "pi95Upper": pi_hi,
         },
         "warnings": warnings,
     }

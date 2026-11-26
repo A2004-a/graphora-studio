@@ -52,7 +52,7 @@ def get_subplot_projection(graph: dict[str, Any]) -> str | None:
     ct = (graph.get("chartType") or "line").lower()
     if ct in {"surface3d", "scatter3d", "line3d"}:
         return "3d"
-    if ct in {"polar", "radar"}:
+    if ct in {"polar", "radar", "rose"}:
         return "polar"
     return None
 
@@ -177,20 +177,33 @@ def _draw_graph_into_ax(
             ax.legend(fontsize=base_fs * 0.85)
         return
 
-    if chart_global in {"polar", "radar"}:
-        for curve in curves:
-            _, xs, ys, _, _, _ = _clean_pairs(curve)
-            if ys.size == 0:
-                continue
-            color = curve.get("color") or "#1d4ed8"
-            lw = float(curve.get("lineWidth") or 1.8)
-            label = curve.get("name") or "Series"
-            if chart_global == "radar":
-                thetas = np.linspace(0, 2 * np.pi, ys.size, endpoint=False)
-                ax.plot(np.append(thetas, thetas[0]), np.append(np.abs(ys), abs(ys[0])), color=color, linewidth=lw, label=label)
-                ax.fill(thetas, np.abs(ys), color=color, alpha=0.18)
-            else:
-                ax.plot(np.deg2rad(xs), np.abs(ys), color=color, linewidth=lw, label=label)
+    if chart_global in {"polar", "radar", "rose"}:
+        if chart_global == "rose":
+            for curve in curves:
+                _, xs, ys, _, _, _ = _clean_pairs(curve)
+                if xs.size == 0:
+                    continue
+                is_rad = float(np.nanmax(np.abs(xs))) <= (2 * np.pi + 0.15)
+                rad = np.mod(xs if is_rad else np.deg2rad(xs), 2 * np.pi)
+                n_bins = 16
+                hist, edges = np.histogram(rad, bins=n_bins, range=(0.0, 2 * np.pi), weights=np.maximum(ys, 0.0))
+                centers = 0.5 * (edges[:-1] + edges[1:])
+                color = curve.get("color") or "#1d4ed8"
+                ax.bar(centers, hist, width=(2 * np.pi / n_bins) * 0.88, color=color, alpha=0.6, edgecolor=color, label=curve.get("name") or "Series")
+        else:
+            for curve in curves:
+                _, xs, ys, _, _, _ = _clean_pairs(curve)
+                if ys.size == 0:
+                    continue
+                color = curve.get("color") or "#1d4ed8"
+                lw = float(curve.get("lineWidth") or 1.8)
+                label = curve.get("name") or "Series"
+                if chart_global == "radar":
+                    thetas = np.linspace(0, 2 * np.pi, ys.size, endpoint=False)
+                    ax.plot(np.append(thetas, thetas[0]), np.append(np.abs(ys), abs(ys[0])), color=color, linewidth=lw, label=label)
+                    ax.fill(thetas, np.abs(ys), color=color, alpha=0.18)
+                else:
+                    ax.plot(np.deg2rad(xs), np.abs(ys), color=color, linewidth=lw, label=label)
         if graph.get("title"):
             ax.set_title(str(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=12)
         if style.get("showLegend", True) and curves:
@@ -394,6 +407,86 @@ def _draw_graph_into_ax(
             target_ax.quiver(xs, ys, u, v, color=color, angles="xy", scale_units="xy", label=label)
             continue
 
+        if chart_type == "streamline":
+            from scipy import interpolate as _interp
+            if xerr is not None and yerr is not None:
+                u, v = xerr, yerr
+            elif zs is not None:
+                u, v = np.cos(zs), np.sin(zs)
+            else:
+                u = np.gradient(xs) if xs.size > 1 else np.ones_like(xs)
+                v = np.gradient(ys) if ys.size > 1 else np.zeros_like(ys)
+            if xs.size >= 4:
+                gx = np.linspace(float(np.min(xs)), float(np.max(xs)), 20)
+                gy = np.linspace(float(np.min(ys)), float(np.max(ys)), 20)
+                GX, GY = np.meshgrid(gx, gy)
+                gu = _interp.griddata((xs, ys), u, (GX, GY), method="linear", fill_value=0.0)
+                gv = _interp.griddata((xs, ys), v, (GX, GY), method="linear", fill_value=0.0)
+                target_ax.streamplot(gx, gy, gu, gv, color=color, linewidth=lw, density=1.0)
+            continue
+
+        if chart_type == "pareto":
+            order = np.argsort(-ys)
+            vals_sorted = np.maximum(ys[order], 0.0)
+            lbls = [str(x_lbls[idx]) for idx in order]
+            pos = np.arange(vals_sorted.size)
+            target_ax.bar(pos, vals_sorted, color=color, alpha=alpha, label=label)
+            target_ax.set_xticks(pos)
+            target_ax.set_xticklabels(lbls)
+            cum_pct = np.cumsum(vals_sorted) / max(float(np.sum(vals_sorted)), 1e-12) * 100.0
+            ax_pct = ax_right if ax_right is not None else ax.twinx()
+            ax_pct.plot(pos, cum_pct, color="#ea580c", marker="o", linewidth=1.8, label="Cumulative %")
+            ax_pct.set_ylim(0, 105)
+            ax_pct.set_ylabel("Cumulative %")
+            continue
+
+        if chart_type == "strip":
+            rng = np.random.default_rng(42 + c_idx)
+            jitter = rng.uniform(-0.18, 0.18, size=ys.size)
+            target_ax.scatter(np.full(ys.size, c_idx + 1.0) + jitter, ys, color=color, s=max(ms, 4.5) ** 2, alpha=0.8, label=label)
+            med = float(np.median(ys))
+            target_ax.plot([c_idx + 0.72, c_idx + 1.28], [med, med], color="#0f172a", linewidth=2.0)
+            continue
+
+        if chart_type == "pp_plot":
+            from scipy import stats as _sp_stats
+            y_sorted = np.sort(ys)
+            mu = float(np.mean(y_sorted))
+            sd = float(np.std(y_sorted, ddof=1)) if y_sorted.size > 1 else 1.0
+            sd = sd if sd > 0 else 1.0
+            theo = _sp_stats.norm.cdf((y_sorted - mu) / sd)
+            emp = (np.arange(y_sorted.size) + 0.5) / y_sorted.size
+            target_ax.scatter(theo, emp, color=color, s=ms ** 2, alpha=alpha, label=label)
+            target_ax.plot([0, 1], [0, 1], linestyle="--", color="#ef4444", linewidth=1.2)
+            continue
+
+        if chart_type == "residuals":
+            target_ax.axhline(0.0, color="#64748b", linestyle="--", linewidth=1.2)
+            sd = float(np.std(ys, ddof=1)) if ys.size > 1 else 0.0
+            if sd > 0:
+                target_ax.axhline(sd, color="#94a3b8", linestyle=":", linewidth=1.0)
+                target_ax.axhline(-sd, color="#94a3b8", linestyle=":", linewidth=1.0)
+            target_ax.vlines(xs, 0.0, ys, colors=color, alpha=0.55, linewidth=1.0)
+            target_ax.scatter(xs, ys, color=color, s=ms ** 2, alpha=alpha, label=label)
+            continue
+
+        if chart_type == "bode":
+            target_ax.plot(xs, ys, color=color, linewidth=lw, label=f"{label} (Mag)")
+            if zs is not None and zs.size == xs.size:
+                ax_ph = ax_right if ax_right is not None else ax.twinx()
+                ax_ph.plot(xs, zs, color="#ea580c", linestyle="--", linewidth=1.5, label="Phase (deg)")
+                ax_ph.set_ylabel("Phase (deg)")
+            continue
+
+        if chart_type == "nyquist":
+            target_ax.axhline(0.0, color="#94a3b8", linestyle="--", linewidth=0.8)
+            target_ax.axvline(0.0, color="#94a3b8", linestyle="--", linewidth=0.8)
+            target_ax.plot(xs, ys, color=color, linewidth=lw, marker="o", markersize=max(ms * 0.7, 3.0), label=label)
+            if xs.size >= 2:
+                mid = xs.size // 2
+                target_ax.annotate("", xy=(xs[mid], ys[mid]), xytext=(xs[max(0, mid - 1)], ys[max(0, mid - 1)]), arrowprops=dict(arrowstyle="->", color=color, lw=1.6))
+            continue
+
         if chart_type == "bubble":
             z_max = float(np.max(np.abs(zs))) if zs is not None and zs.size else 1.0
             sizes = (4.0 + (np.abs(zs) / max(z_max, 1e-12)) * 18.0) ** 2 if zs is not None else ms ** 2
@@ -485,8 +578,13 @@ def _draw_graph_into_ax(
 
     if x_axis.get("gridlines", True) or y_axis.get("gridlines", True):
         ax.grid(True, which="major", linestyle="--", linewidth=0.6, alpha=0.35)
-    if x_axis.get("minorTicks") or y_axis.get("minorTicks"):
+    if x_axis.get("minorTicks") or y_axis.get("minorTicks") or x_axis.get("minorGridlines") or y_axis.get("minorGridlines"):
         ax.minorticks_on()
+        if x_axis.get("minorGridlines") or y_axis.get("minorGridlines"):
+            ax.grid(True, which="minor", linestyle=":", linewidth=0.5, alpha=0.35)
+    rot = float(x_axis.get("tickRotation") or 0)
+    if abs(rot) > 0:
+        ax.tick_params(axis="x", labelrotation=rot)
     ax.tick_params(labelsize=base_fs * 0.9, direction="in", top=True, right=ax_right is None)
 
     # Annotations & reference lines

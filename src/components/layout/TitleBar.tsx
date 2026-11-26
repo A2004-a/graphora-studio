@@ -23,12 +23,14 @@ export interface QuickCommand {
 interface Props {
   commands: QuickCommand[];
   onOpenSettings: () => void;
+  onOpenCommandPalette: () => void;
   onTriggerOpenFile: () => void;
 }
 
 export const TitleBar: React.FC<Props> = ({
   commands,
   onOpenSettings,
+  onOpenCommandPalette,
   onTriggerOpenFile,
 }) => {
   const {
@@ -126,10 +128,18 @@ export const TitleBar: React.FC<Props> = ({
       </div>
 
       <div className="title-actions" style={{ position: 'relative' }}>
-        <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            className="btn"
+            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+            onClick={onOpenCommandPalette}
+            title="Open Command Palette (Ctrl+K)"
+          >
+            Ctrl+K
+          </button>
           <Search
             size={13}
-            style={{ position: 'absolute', left: 8, color: 'var(--text-muted)', pointerEvents: 'none' }}
+            style={{ position: 'absolute', left: 66, color: 'var(--text-muted)', pointerEvents: 'none' }}
           />
           <input
             aria-label="Search commands"

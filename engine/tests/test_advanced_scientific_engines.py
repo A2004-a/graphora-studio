@@ -20,8 +20,11 @@ from graphora_engine.calculus import run_math_operation
 from graphora_engine.data_explorer import explore_worksheet
 from graphora_engine.exporter import export_graph_or_figure
 from graphora_engine.fitting import fit_curve
-from graphora_engine.image_ops import process_image
+from graphora_engine.image_ops import auto_digitize_curve, detect_image_particles, process_image
+from graphora_engine.importer import import_batch, inspect_and_import
+from graphora_engine.lab_physics import analyze_knife_edge_beam
 from graphora_engine.matrix_ops import process_matrix
+from graphora_engine.numerical_lab import run_numerical_solver
 from graphora_engine.regression_advanced import (
     compare_datasets,
     run_advanced_regression,
@@ -199,6 +202,134 @@ class AdvancedEnginesTests(unittest.TestCase):
             execute_automation_script({"confirmed": True, "code": "getattr(project, 'logs')"})
         with self.assertRaises(ValidationError):
             run_math_operation({"operation": "filter", "filterType": "lowpass", "cutoffHz": 5, "x": list(range(8)), "y": list(range(8))})
+
+    def test_v2_scientific_numerical_linalg_image_stats_and_exports(self) -> None:
+        # 1. XML, ASC/DAT comments & multi-file batch import
+        asc = inspect_and_import({"fileName": "scan.asc", "text": "; Header note\n// Instrument v2\nX\tY\n1\t2\n2\t4\n"})
+        self.assertEqual(asc["totalRows"], 2)
+        xml_res = inspect_and_import({
+            "fileName": "table.xml",
+            "text": "<dataset><row><x>1</x><y>10</y></row><row><x>2</x><y>20</y></row></dataset>",
+        })
+        self.assertEqual([c["values"] for c in xml_res["columns"]], [[1, 2], [10, 20]])
+        batch = import_batch({"files": [{"fileName": "a.csv", "text": "x,y\n1,2\n"}, {"fileName": "b.csv", "text": "x,y\n3,4\n"}]})
+        self.assertEqual(batch["count"], 2)
+
+        # 2. Matrix Linear Algebra & Binary Ops
+        mat_a = [[4.0, 1.0], [1.0, 3.0]]
+        det_res = process_matrix({"operation": "linalg", "subOp": "determinant", "data": mat_a})
+        self.assertAlmostEqual(det_res["determinant"], 11.0, places=6)
+        sol_res = process_matrix({"operation": "linalg", "subOp": "solve", "data": mat_a, "bVector": [1.0, 2.0]})
+        self.assertAlmostEqual(sol_res["solution"][0], 1.0 / 11.0, places=5)
+        self.assertAlmostEqual(sol_res["solution"][1], 7.0 / 11.0, places=5)
+        eig_res = process_matrix({"operation": "linalg", "subOp": "eigen", "data": mat_a})
+        self.assertEqual(eig_res["rank"], 2)
+        svd_res = process_matrix({"operation": "linalg", "subOp": "svd", "data": mat_a})
+        self.assertEqual(len(svd_res["singularValues"]), 2)
+        mul_res = process_matrix({"operation": "binary", "binaryOp": "matmul", "data": mat_a, "matrixB": [[1, 0], [0, 2]]})
+        self.assertEqual(mul_res["data"], [[4.0, 2.0], [1.0, 6.0]])
+
+        # 3. Symbolic Limits & Taylor Series
+        lim_res = run_symbolic_math({"operation": "limit", "expression": "sin(x)/x", "variable": "x", "point": "0"})
+        self.assertAlmostEqual(lim_res["numericValue"], 1.0, places=6)
+        ser_res = run_symbolic_math({"operation": "series", "expression": "exp(x)", "variable": "x", "point": 0, "order": 4})
+        self.assertIn("x**3/6", ser_res["result"])
+
+        # 4. Numerical Solvers: Root Finding, Optimization, ODE solve_ivp & Sweep
+        root_res = run_numerical_solver({"mode": "root", "expression": "x^2 - 2", "variable": "x", "a": 0, "b": 3})
+        self.assertAlmostEqual(root_res["root"], math.sqrt(2.0), places=5)
+        min_res = run_numerical_solver({"mode": "minimize", "expression": "(x - 3)^2 + 5", "variables": ["x"], "initialGuess": [0.0]})
+        self.assertAlmostEqual(min_res["xOpt"]["x"], 3.0, places=4)
+        self.assertAlmostEqual(min_res["fMin"], 5.0, places=4)
+        ode_res = run_numerical_solver({
+            "mode": "ode",
+            "tSpan": [0.0, 4.0],
+            "nPoints": 50,
+            "equations": [{"var": "y", "expr": "-0.5 * y"}],
+            "y0": {"y": 2.0},
+        })
+        self.assertAlmostEqual(ode_res["series"]["y"][-1], 2.0 * math.exp(-2.0), places=3)
+        swp_res = run_numerical_solver({
+            "mode": "sweep",
+            "sweepKind": "expression",
+            "expression": "a * x",
+            "xRange": [0.0, 2.0, 10],
+            "sweepParam": "a",
+            "sweepValues": [1.0, 3.0],
+        })
+        self.assertAlmostEqual(swp_res["curves"][1]["y"][-1], 6.0, places=5)
+
+        # 5. Statistics (Kruskal, Kendall, Permutation, 2-way ANOVA, Dist Fit) & Ridge / Fit Bands
+        kr = run_statistical_test({"testType": "kruskal", "groups": [[1, 2, 3], [10, 11, 12], [20, 21, 22]]})
+        self.assertTrue(kr["significant"])
+        kt = run_statistical_test({"testType": "kendall", "groups": [[1, 2, 3, 4, 5], [2, 4, 6, 8, 10]]})
+        self.assertAlmostEqual(kt["tau"], 1.0, places=6)
+        pm = run_statistical_test({"testType": "permutation", "groups": [[1, 2, 3, 4], [10, 11, 12, 13]], "nPermutations": 300})
+        self.assertLess(pm["pValue"], 0.05)
+        tw = run_statistical_test({
+            "testType": "two_way_anova",
+            "factorA": ["Lo", "Lo", "Lo", "Lo", "Hi", "Hi", "Hi", "Hi"],
+            "factorB": ["B1", "B1", "B2", "B2", "B1", "B1", "B2", "B2"],
+            "values": [10, 11, 20, 21, 30, 31, 40, 41],
+        })
+        self.assertLess(tw["pFactorA"], 0.01)
+        df = run_statistical_test({"testType": "dist_fit", "groups": [[1.2, 2.5, 3.1, 2.8, 3.5, 2.9, 2.2]]})
+        self.assertEqual(len(df["candidates"]), 4)
+        ridge = run_advanced_regression({"method": "ridge", "predictors": [[1, 2, 3, 4, 5], [2, 4, 6, 8, 10]], "y": [3, 5, 7, 9, 11], "alpha": 0.1})
+        self.assertGreater(ridge["rSquared"], 0.99)
+        fit_bands = fit_curve({"model": "linear", "x": [1, 2, 3, 4, 5], "y": [2.1, 3.9, 6.2, 7.9, 10.1]})
+        self.assertEqual(len(fit_bands["curve"]["ci95Lower"]), len(fit_bands["curve"]["x"]))
+
+        # 6. Dual-Axis Beam Ellipticity & Image Filters / Particles / Auto-Digitizer
+        px = np.linspace(-3, 3, 40)
+        pow_x = 0.1 + 5.0 * (1.0 + np.array([math.erf(math.sqrt(2) * v / 0.8) for v in px]))
+        pow_y = 0.1 + 5.0 * (1.0 + np.array([math.erf(math.sqrt(2) * v / 1.6) for v in px]))
+        ke_dual = analyze_knife_edge_beam({"positions": px.tolist(), "powers": pow_x.tolist(), "positionY": px.tolist(), "powerY": pow_y.tolist()})
+        self.assertAlmostEqual(ke_dual["dualAxis"]["ellipticity"], 0.5, delta=0.03)
+        self.assertEqual(len(ke_dual["dualAxis"]["reconstructed2DMatrix"]), 24)
+
+        img_arr = np.zeros((40, 40), dtype=np.uint8)
+        img_arr[6:12, 6:12] = 240
+        img_arr[24:30, 26:32] = 240
+        buf = io.BytesIO()
+        Image.fromarray(img_arr, mode="L").save(buf, format="PNG")
+        b64_dots = base64.b64encode(buf.getvalue()).decode("ascii")
+        self.assertEqual(detect_image_particles({"base64": b64_dots})["particleCount"], 2)
+        for img_op in ["median", "sobel", "canny", "otsu", "contrast_stretch", "background_subtract"]:
+            self.assertEqual(process_image({"base64": b64_dots, "operation": img_op})["width"], 40)
+
+        plot_img = np.full((50, 50), 255, dtype=np.uint8)
+        for x_i in range(5, 45):
+            plot_img[45 - x_i, x_i] = 10
+        buf2 = io.BytesIO()
+        Image.fromarray(plot_img, mode="L").save(buf2, format="PNG")
+        b64_line = base64.b64encode(buf2.getvalue()).decode("ascii")
+        dig = auto_digitize_curve({
+            "base64": b64_line,
+            "p1": {"px": 5, "py": 45},
+            "p2": {"px": 45, "py": 45},
+            "p3": {"px": 5, "py": 45},
+            "p4": {"px": 5, "py": 5},
+            "x1Data": 0.0,
+            "x2Data": 10.0,
+            "y1Data": 0.0,
+            "y2Data": 10.0,
+            "samples": 20,
+        })
+        self.assertGreater(dig["count"], 10)
+        self.assertAlmostEqual(dig["points"][-1]["y"], dig["points"][-1]["x"], delta=0.8)
+
+        # 7. New Matplotlib chart exports
+        for ct in ["streamline", "pareto", "strip", "pp_plot", "rose", "residuals", "bode", "nyquist"]:
+            g_svg = export_graph_or_figure({
+                "format": "svg",
+                "graph": {
+                    "title": f"Test {ct}",
+                    "chartType": ct,
+                    "curves": [{"name": "S1", "x": [1, 2, 3, 4], "y": [2, 5, 3, 6], "z": [-10, -20, -45, -70], "xErr": [1, 0, -1, 0], "yErr": [0, 1, 0, -1], "color": "#1d4ed8"}],
+                },
+            })
+            self.assertIn("<svg", base64.b64decode(g_svg["base64"]).decode("utf-8"))
 
 
 if __name__ == "__main__":

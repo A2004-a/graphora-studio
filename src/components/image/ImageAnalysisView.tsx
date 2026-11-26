@@ -378,6 +378,35 @@ export const ImageAnalysisView: React.FC<Props> = ({ imageDoc }) => {
             <button className="btn" onClick={() => runImageTransform('grayscale')}>Grayscale</button>
             <button className="btn" onClick={() => runImageTransform('rotate', { angle: 90 })}><RotateCw size={13} /> Rotate 90°</button>
             <button className="btn" onClick={() => runImageTransform('threshold')}>Threshold</button>
+            <button className="btn" onClick={() => runImageTransform('otsu')}>Otsu</button>
+            <button className="btn" onClick={() => runImageTransform('median', { kernelSize: 3 })}>Median</button>
+            <button className="btn" onClick={() => runImageTransform('sobel')}>Sobel</button>
+            <button className="btn" onClick={() => runImageTransform('canny')}>Canny</button>
+            <button className="btn" onClick={() => runImageTransform('contrast_stretch')}>Stretch</button>
+            <button className="btn" onClick={() => runImageTransform('background_subtract')}>Bg Sub</button>
+            <button
+              className="btn"
+              onClick={async () => {
+                setError(null);
+                try {
+                  const res = await callEngine<Record<string, unknown>>('/api/v1/image/particles', {
+                    base64: imageDoc.sourceBase64,
+                    pixelsPerUnit: imageDoc.pixelsPerUnit,
+                    unitName: imageDoc.unitName,
+                    minAreaPx: 4,
+                  });
+                  setRoiResult({ roiType: 'particles', ...res });
+                  if (typeof res.previewDataUrl === 'string') {
+                    mutateImage((im) => ({ ...im, previewDataUrl: res.previewDataUrl as string }));
+                  }
+                  logConsole('success', `Detected ${res.particleCount} particles via Otsu threshold.`);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                }
+              }}
+            >
+              Particles
+            </button>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 6 }}>
               <Ruler size={13} />
               <input
@@ -409,7 +438,41 @@ export const ImageAnalysisView: React.FC<Props> = ({ imageDoc }) => {
                 {st === 'points' ? `Pick Points (${pickedPts.length})` : `Calibrate ${st.toUpperCase()}`}
               </button>
             ))}
+            <button className="btn" onClick={() => setPickedPts((prev) => prev.slice(0, -1))} disabled={!pickedPts.length}>Undo Point</button>
             <button className="btn" onClick={() => setPickedPts([])}>Clear Points</button>
+            <button
+              className="btn"
+              onClick={async () => {
+                setError(null);
+                if (!calPts.x1 || !calPts.x2 || !calPts.y1 || !calPts.y2) {
+                  setError('Calibrate X1, X2, Y1, and Y2 axis bounds first.');
+                  return;
+                }
+                try {
+                  const res = await callEngine<{ points: { px: number; py: number; x: number; y: number }[] }>(
+                    '/api/v1/image/auto-digitize',
+                    {
+                      base64: imageDoc.sourceBase64,
+                      p1: calPts.x1,
+                      p2: calPts.x2,
+                      p3: calPts.y1,
+                      p4: calPts.y2,
+                      x1Data: calVals.x1,
+                      x2Data: calVals.x2,
+                      y1Data: calVals.y1,
+                      y2Data: calVals.y2,
+                      samples: 50,
+                    },
+                  );
+                  setPickedPts(res.points.map((p) => ({ px: p.px, py: p.py })));
+                  logConsole('success', `Auto-traced ${res.points.length} curve points.`);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                }
+              }}
+            >
+              Auto-Trace Curve
+            </button>
             <button className="btn btn-primary" style={{ marginLeft: 'auto' }} onClick={exportDigitizedToProject}>
               Extract to Workbook & Plot
             </button>

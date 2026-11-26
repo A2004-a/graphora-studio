@@ -28,6 +28,8 @@ def descriptive_stats(values: list[Any], name: str = "Column") -> dict[str, Any]
 
     mode_res = stats.mode(arr, keepdims=True)
     mode_val = safe_json_float(mode_res.mode[0]) if int(mode_res.count[0]) > 1 else None
+    mad = float(np.median(np.abs(arr - float(median))))
+    cv_pct = (std_s / abs(mean) * 100.0) if abs(mean) > 1e-15 else None
 
     return {
         "name": name,
@@ -36,6 +38,8 @@ def descriptive_stats(values: list[Any], name: str = "Column") -> dict[str, Any]
         "sum": safe_json_float(np.sum(arr)),
         "mean": safe_json_float(mean),
         "median": safe_json_float(median),
+        "mad": safe_json_float(mad),
+        "cvPercent": safe_json_float(cv_pct),
         "mode": mode_val,
         "variance": safe_json_float(var_s),
         "stdDev": safe_json_float(std_s),
@@ -317,5 +321,145 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
             },
             "warnings": [f"Dropped {dropped} missing values."] if dropped else [],
         }
+
+    if test_type == "kruskal":
+        if len(groups) < 2:
+            raise ValidationError("Kruskal-Wallis H-test requires at least 2 groups.")
+        cleaned = [to_finite_float_array(g, group_names[i] if i < len(group_names) else f"G{i+1}")[0] for i, g in enumerate(groups)]
+        if any(a.size < 2 for a in cleaned):
+            raise ValidationError("Each group must have at least 2 numeric values for Kruskal-Wallis.")
+        h_stat, p_val = stats.kruskal(*cleaned)
+        return {
+            "testType": "kruskal",
+            "hStatistic": safe_json_float(h_stat),
+            "pValue": safe_json_float(p_val),
+            "significant": bool(p_val < alpha),
+            "alpha": alpha,
+            "groups": [descriptive_stats(a.tolist(), group_names[i] if i < len(group_names) else f"G{i+1}") for i, a in enumerate(cleaned)],
+            "assumptions": "Non-parametric rank ANOVA for 2+ independent samples; does not assume normality.",
+        }
+
+    if test_type == "kendall":
+        if len(groups) < 2:
+            raise ValidationError("Kendall's Tau requires two aligned columns X and Y.")
+        x, y, _, dropped = align_xy_pairs(groups[0], groups[1], min_points=3)
+        res = stats.kendalltau(x, y)
+        return {
+            "testType": "kendall",
+            "n": int(x.size),
+            "pointsDropped": dropped,
+            "tau": safe_json_float(res.statistic),
+            "pValue": safe_json_float(res.pvalue),
+            "significant": bool(res.pvalue < alpha),
+            "alpha": alpha,
+            "assumptions": "Rank concordance measure insensitive to outliers and monotone transformations.",
+        }
+
+    if test_type == "permutation":
+        if len(groups) < 2:
+            raise ValidationError("Permutation test requires 2 sample groups.")
+        a, _ = to_finite_float_array(groups[0], group_names[0])
+        b, _ = to_finite_float_array(groups[1], group_names[1])
+        if a.size < 2 or b.size < 2:
+            raise ValidationError("Permutation test requires at least 2 values per group.")
+        n_perm = max(200, min(int(payload.get("nPermutations") or 2000), 10000))
+        rng = np.random.default_rng(42)
+        obs_diff = float(np.mean(a) - np.mean(b))
+        pooled = np.concatenate([a, b])
+        count_extreme = 0
+        for _ in range(n_perm):
+            perm = rng.permutation(pooled)
+            diff = float(np.mean(perm[: a.size]) - np.mean(perm[a.size :]))
+            if abs(diff) >= abs(obs_diff) - 1e-12:
+                count_extreme += 1
+        p_val = (count_extreme + 1) / (n_perm + 1)
+        return {
+            "testType": "permutation",
+            "observedMeanDiff": safe_json_float(obs_diff),
+            "nPermutations": n_perm,
+            "pValue": safe_json_float(p_val),
+            "significant": bool(p_val < alpha),
+            "alpha": alpha,
+            "assumptions": "Exact-style Monte Carlo label randomization under exchangeability H0.",
+        }
+
+    if test_type == "two_way_anova":
+        factor_a = payload.get("factorA") or []
+        factor_b = payload.get("factorB") or []
+        vals_raw = payload.get("values") or (groups[0] if groups else [])
+        if not factor_a or not factor_b or len(factor_a) != len(vals_raw) or len(factor_b) != len(vals_raw):
+            raise ValidationError("Two-way ANOVA requires matching length factorA, factorB, and values arrays.")
+        triples: list[tuple[str, str, float]] = []
+        for fa, fb, v in zip(factor_a, factor_b, vals_raw):
+            if v is not None and str(fa).strip() and str(fb).strip():
+                try:
+                    fv = float(v)
+                    if np.isfinite(fv):
+                        triples.append((str(fa).strip(), str(fb).strip(), fv))
+                except (TypeError, ValueError):
+                    pass
+        if len(triples) < 4:
+            raise ValidationError("Two-way ANOVA requires at least 4 valid cell observations.")
+        levels_a = sorted({t[0] for t in triples})
+        levels_b = sorted({t[1] for t in triples})
+        a_cnt, b_cnt = len(levels_a), len(levels_b)
+        if a_cnt < 2 or b_cnt < 2:
+            raise ValidationError("Each factor A and B must contain at least 2 distinct levels.")
+        grand_mean = float(np.mean([t[2] for t in triples]))
+        cells: dict[tuple[str, str], list[float]] = {(la, lb): [] for la in levels_a for lb in levels_b}
+        for la, lb, v in triples:
+            cells[(la, lb)].append(v)
+        ss_a = sum(len([t for t in triples if t[0] == la]) * (np.mean([t[2] for t in triples if t[0] == la]) - grand_mean) ** 2 for la in levels_a)
+        ss_b = sum(len([t for t in triples if t[1] == lb]) * (np.mean([t[2] for t in triples if t[1] == lb]) - grand_mean) ** 2 for lb in levels_b)
+        ss_cells = sum(len(vs) * (np.mean(vs) - grand_mean) ** 2 for vs in cells.values() if vs)
+        ss_ab = max(0.0, float(ss_cells - ss_a - ss_b))
+        ss_within = sum(sum((v - np.mean(vs)) ** 2 for v in vs) for vs in cells.values() if len(vs) > 1)
+        df_a = a_cnt - 1
+        df_b = b_cnt - 1
+        df_ab = df_a * df_b
+        df_within = len(triples) - (a_cnt * b_cnt)
+        if df_within <= 0:
+            raise ValidationError("Two-way ANOVA requires replication (observations > rows * cols) for residual error DOF.")
+        ms_err = ss_within / df_within
+        f_a = (ss_a / df_a) / max(ms_err, 1e-15)
+        f_b = (ss_b / df_b) / max(ms_err, 1e-15)
+        f_ab = (ss_ab / max(df_ab, 1)) / max(ms_err, 1e-15)
+        return {
+            "testType": "two_way_anova",
+            "factorALevels": levels_a,
+            "factorBLevels": levels_b,
+            "fFactorA": safe_json_float(f_a),
+            "pFactorA": safe_json_float(float(1.0 - stats.f.cdf(f_a, df_a, df_within))),
+            "fFactorB": safe_json_float(f_b),
+            "pFactorB": safe_json_float(float(1.0 - stats.f.cdf(f_b, df_b, df_within))),
+            "fInteraction": safe_json_float(f_ab),
+            "pInteraction": safe_json_float(float(1.0 - stats.f.cdf(f_ab, df_ab, df_within))),
+            "msError": safe_json_float(ms_err),
+            "dfError": df_within,
+        }
+
+    if test_type == "dist_fit":
+        if not groups:
+            raise ValidationError("Distribution fitting requires a numeric column.")
+        arr, dropped = to_finite_float_array(groups[0], group_names[0])
+        if arr.size < 5 or np.ptp(arr) == 0:
+            raise ValidationError("Distribution fitting requires at least 5 non-constant observations.")
+        candidates = [("norm", stats.norm)]
+        if np.all(arr > 0):
+            candidates.extend([("expon", stats.expon), ("lognorm", stats.lognorm), ("weibull_min", stats.weibull_min)])
+        fits_out = []
+        for dist_name, dist_obj in candidates:
+            params = dist_obj.fit(arr)
+            ks_stat, ks_p = stats.kstest(arr, dist_obj.cdf, args=params)
+            fits_out.append(
+                {
+                    "distribution": dist_name,
+                    "ksStatistic": safe_json_float(ks_stat),
+                    "ksPValue": safe_json_float(ks_p),
+                    "params": [safe_json_float(p) for p in params],
+                }
+            )
+        fits_out.sort(key=lambda d: d["ksStatistic"] if d["ksStatistic"] is not None else 1.0)
+        return {"testType": "dist_fit", "n": int(arr.size), "bestFit": fits_out[0]["distribution"], "candidates": fits_out}
 
     raise ValidationError(f"Unsupported statistical test '{test_type}'.")

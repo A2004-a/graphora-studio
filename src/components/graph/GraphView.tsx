@@ -19,7 +19,13 @@ import type {
   GraphoraProject,
   MatrixDocument,
 } from '../../types/project';
-import { computeAxisDomain, formatTickValue, mapValueToPixel } from '../../core/graph/axisMath';
+import { coerceAxisValue, computeAxisDomain, formatTickValue, mapValueToPixel } from '../../core/graph/axisMath';
+import {
+  computeParetoData,
+  computePPPlotData,
+  computeRoseBins,
+  computeStreamlineSegments,
+} from '../../core/graph/advancedPlots';
 import { downsampleLTTB } from '../../core/graph/lttb';
 import { createDefaultAxis } from '../../core/project/projectManager';
 import { useAppStore } from '../../store/useAppStore';
@@ -41,7 +47,7 @@ interface ResolvedSeries {
   xErr: number[];
 }
 
-function resolveCurveData(curve: CurveSeries, project: GraphoraProject): ResolvedSeries {
+function resolveCurveData(curve: CurveSeries, project: GraphoraProject, xScale: AxisConfig['scale'] = 'linear'): ResolvedSeries {
   if (curve.inlineX && curve.inlineY) {
     const xs: number[] = [];
     const ys: number[] = [];
@@ -83,7 +89,7 @@ function resolveCurveData(curve: CurveSeries, project: GraphoraProject): Resolve
     if (!Number.isFinite(numY)) continue;
 
     const rawX = xCol ? xCol.values[i] : i + 1;
-    const numX = typeof rawX === 'number' ? rawX : Number(rawX);
+    const numX = xScale === 'date' || xScale === 'time' ? coerceAxisValue(rawX, xScale) : typeof rawX === 'number' ? rawX : Number(rawX);
     xs.push(Number.isFinite(numX) ? numX : i);
     xLabels.push(rawX === null || rawX === undefined ? String(i + 1) : String(rawX));
     ys.push(numY);
@@ -343,10 +349,19 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
   const containerRef = useRef<HTMLDivElement>(null);
   const renderedPointsRef = useRef<RenderedPoint[]>([]);
   const [size, setSize] = useState({ width: 820, height: 520 });
-  const [mode, setMode] = useState<'select' | 'pan' | 'zoom_box' | 'add_text'>('select');
+  const [mode, setMode] = useState<'select' | 'pan' | 'zoom_box' | 'add_text' | 'add_arrow' | 'add_rect' | 'add_band'>('select');
+  const [zoomHistory, setZoomHistory] = useState<{
+    xMin: number | null;
+    xMax: number | null;
+    xAuto: boolean;
+    yMin: number | null;
+    yMax: number | null;
+    yAuto: boolean;
+  }[]>([]);
   const [hoverReadout, setHoverReadout] = useState<string>('');
   const [selectedPoint, setSelectedPoint] = useState<RenderedPoint | null>(null);
   const [zoomBox, setZoomBox] = useState<{ startX: number; startY: number; curX: number; curY: number } | null>(null);
+  const [drawBox, setDrawBox] = useState<{ startX: number; startY: number; curX: number; curY: number } | null>(null);
   const [dragState, setDragState] = useState<{
     kind: 'legend' | 'annotation' | 'pan' | 'rotate3d' | 'zoom_box';
     id?: string;
@@ -368,17 +383,17 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
     return () => ro.disconnect();
   }, []);
 
-  const resolvedSeries = useMemo(
-    () => graph.curves.filter((c) => c.visible).map((c) => resolveCurveData(c, project)),
-    [graph.curves, project],
-  );
-
   const primaryXAxis: AxisConfig =
     graph.axes.find((a) => a.position === 'bottom') ?? graph.axes[0];
   const primaryYAxis: AxisConfig =
     graph.axes.find((a) => a.position === 'left') ?? graph.axes[1] ?? graph.axes[0];
   const rightAxis = graph.axes.find((a) => a.position === 'right');
   const topAxis = graph.axes.find((a) => a.position === 'top');
+
+  const resolvedSeries = useMemo(
+    () => graph.curves.filter((c) => c.visible).map((c) => resolveCurveData(c, project, primaryXAxis.scale)),
+    [graph.curves, primaryXAxis.scale, project],
+  );
 
   const precomputedDistributions = useMemo(() => {
     const map = new Map<string, { xs: number[]; ys: number[]; slope?: number; intercept?: number }>();
@@ -429,7 +444,11 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
 
   const collectYValues = useCallback(
     (seriesList: ResolvedSeries[], includeStacks: boolean): number[] => {
-      if (graph.chartType === 'ecdf') return [0, 1];
+      if (graph.chartType === 'ecdf' || graph.chartType === 'pp_plot') return [0, 1];
+      if (graph.chartType === 'pareto' && seriesList.length > 0) {
+        const vals = seriesList[0].ys.filter((v) => Number.isFinite(v));
+        return [0, Math.max(...vals, 1) * 1.1];
+      }
       if (graph.chartType === 'density' || graph.chartType === 'qq_plot') {
         return seriesList.flatMap((s) => precomputedDistributions.get(s.curve.id)?.ys ?? s.ys);
       }
@@ -475,6 +494,13 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
   );
 
   const xDomain = useMemo(() => {
+    if (graph.chartType === 'pp_plot') return computeAxisDomain(primaryXAxis, [0, 1]);
+    if (graph.chartType === 'pareto' && resolvedSeries.length > 0) {
+      return computeAxisDomain(primaryXAxis, [-0.5, Math.max(resolvedSeries[0].ys.length - 0.5, 0.5)]);
+    }
+    if (graph.chartType === 'strip' && resolvedSeries.length > 0) {
+      return computeAxisDomain(primaryXAxis, [0.4, resolvedSeries.length + 0.6]);
+    }
     const allX =
       graph.chartType === 'ecdf' || graph.chartType === 'density' || graph.chartType === 'qq_plot'
         ? resolvedSeries.flatMap((s) => precomputedDistributions.get(s.curve.id)?.xs ?? s.xs)
@@ -677,7 +703,7 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
       return;
     }
 
-    if (specialType === 'polar' || specialType === 'radar') {
+    if (specialType === 'polar' || specialType === 'radar' || specialType === 'rose') {
       const cx = left + width / 2;
       const cy = top + height / 2;
       const rad = Math.min(width, height) * 0.4;
@@ -693,6 +719,29 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
         ctx.moveTo(cx, cy);
         ctx.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
         ctx.stroke();
+      }
+      if (specialType === 'rose') {
+        const maxRad = Math.max(
+          1e-6,
+          ...resolvedSeries.flatMap((s) => computeRoseBins(s.xs, s.ys).map((b) => b.radius)),
+        );
+        for (const s of resolvedSeries) {
+          const bins = computeRoseBins(s.xs, s.ys);
+          ctx.fillStyle = `${s.curve.color}77`;
+          ctx.strokeStyle = s.curve.color;
+          ctx.lineWidth = 1.3;
+          for (const b of bins) {
+            if (b.radius <= 0) continue;
+            const r = (b.radius / maxRad) * rad;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.arc(cx, cy, r, b.angleCenterRad - b.angleWidthRad / 2, b.angleCenterRad + b.angleWidthRad / 2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+        return;
       }
       for (const s of resolvedSeries) {
         const maxR = Math.max(...s.ys.map(Math.abs), 1e-6);
@@ -872,6 +921,40 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
         }
       }
     }
+    if (primaryXAxis.minorGridlines && xDomain.minorTicks.length) {
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 0.6;
+      ctx.setLineDash([2, 3]);
+      for (const mt of xDomain.minorTicks) {
+        const px = mapValueToPixel(mt, xDomain.min, xDomain.max, left, left + width, primaryXAxis.scale, primaryXAxis.reversed);
+        if (Number.isFinite(px)) {
+          ctx.beginPath();
+          ctx.moveTo(px, top);
+          ctx.lineTo(px, top + height);
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+    if (primaryYAxis.minorGridlines && yDomain.minorTicks.length) {
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 0.6;
+      ctx.setLineDash([2, 3]);
+      for (const mt of yDomain.minorTicks) {
+        const py = mapValueToPixel(mt, yDomain.min, yDomain.max, top + height, top, primaryYAxis.scale, primaryYAxis.reversed);
+        if (Number.isFinite(py)) {
+          ctx.beginPath();
+          ctx.moveTo(left, py);
+          ctx.lineTo(left + width, py);
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
     if (primaryYAxis.gridlines) {
       ctx.strokeStyle = '#e2e8f0';
       ctx.lineWidth = 0.8;
@@ -898,7 +981,8 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
     const areaStack: number[] = [];
     const groupedBarSeries = resolvedSeries.filter((rs) => (rs.curve.chartType || graph.chartType) === 'grouped_bar');
 
-    for (const s of resolvedSeries) {
+    for (let sIdx = 0; sIdx < resolvedSeries.length; sIdx += 1) {
+      const s = resolvedSeries[sIdx];
       const c = s.curve;
       const cType = c.chartType || graph.chartType;
       const isSelectedCurve =
@@ -1264,6 +1348,226 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
         continue;
       }
 
+      if (cType === 'streamline') {
+        const hasErrVec = s.xErr.length === s.xs.length && s.yErr.length === s.ys.length;
+        const uArr = hasErrVec
+          ? s.xErr
+          : s.zs.length === s.xs.length
+            ? s.zs.map((a) => Math.cos(a))
+            : s.xs.map((_, i) => s.xs[Math.min(i + 1, s.xs.length - 1)] - s.xs[Math.max(i - 1, 0)]);
+        const vArr = hasErrVec
+          ? s.yErr
+          : s.zs.length === s.xs.length
+            ? s.zs.map((a) => Math.sin(a))
+            : s.ys.map((_, i) => s.ys[Math.min(i + 1, s.ys.length - 1)] - s.ys[Math.max(i - 1, 0)]);
+        const paths = computeStreamlineSegments(s.xs, s.ys, uArr, vArr, 16);
+        for (const path of paths) {
+          ctx.beginPath();
+          path.points.forEach((pt, idx) => {
+            const px = mapValueToPixel(pt.x, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed);
+            const py = mapValueToPixel(pt.y, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.stroke();
+          if (path.points.length >= 2) {
+            const mid = Math.floor(path.points.length / 2);
+            const p0 = path.points[mid - 1];
+            const p1 = path.points[mid];
+            drawArrowHead(
+              ctx,
+              mapValueToPixel(p0.x, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed),
+              mapValueToPixel(p0.y, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed),
+              mapValueToPixel(p1.x, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed),
+              mapValueToPixel(p1.y, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed),
+              6,
+            );
+          }
+        }
+        ctx.restore();
+        continue;
+      }
+
+      if (cType === 'pareto') {
+        const items = computeParetoData(s.xLabels, s.ys);
+        const bw = Math.max(8, (width / Math.max(items.length, 1)) * 0.56);
+        const baseY = mapValueToPixel(0, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+        const cumPts: { px: number; py: number }[] = [];
+        items.forEach((it, idx) => {
+          const px = mapValueToPixel(idx, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed);
+          const py = mapValueToPixel(it.value, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+          ctx.fillStyle = `${c.color}cc`;
+          ctx.fillRect(px - bw / 2, Math.min(py, baseY), bw, Math.abs(baseY - py));
+          const pctPy = bottom - (it.cumPercent / 100) * height;
+          cumPts.push({ px, py: pctPy });
+          renderedPointsRef.current.push({ px, py, x: idx, y: it.value, index: idx, curveId: c.id, seriesName: it.label, color: c.color });
+        });
+        if (cumPts.length > 1) {
+          ctx.strokeStyle = '#ea580c';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          cumPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.px, p.py) : ctx.lineTo(p.px, p.py)));
+          ctx.stroke();
+          cumPts.forEach((p) => drawSymbol(ctx, 'circle', p.px, p.py, 3.5, '#ea580c', '#ffffff'));
+        }
+        ctx.restore();
+        continue;
+      }
+
+      if (cType === 'strip') {
+        const groupX = sIdx + 1;
+        const sortedY = [...s.ys].sort((a, b) => a - b);
+        const med = sortedY.length ? sortedY[Math.floor(sortedY.length / 2)] : 0;
+        const pxCenter = mapValueToPixel(groupX, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed);
+        const pyMed = mapValueToPixel(med, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+        s.ys.forEach((v, i) => {
+          const jitter = (((i * 73 + sIdx * 19) % 100) / 100 - 0.5) * 28;
+          const px = pxCenter + jitter;
+          const py = mapValueToPixel(v, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+          drawSymbol(ctx, 'circle', px, py, Math.max(3.5, c.symbolSize), c.color, c.symbolBorder);
+          renderedPointsRef.current.push({ px, py, x: groupX, y: v, index: i, curveId: c.id, seriesName: c.name, color: c.color });
+        });
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(pxCenter - 18, pyMed);
+        ctx.lineTo(pxCenter + 18, pyMed);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+
+      if (cType === 'pp_plot') {
+        const pts = computePPPlotData(s.ys);
+        const px0 = mapValueToPixel(0, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed);
+        const py0 = mapValueToPixel(0, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+        const px1 = mapValueToPixel(1, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed);
+        const py1 = mapValueToPixel(1, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+        ctx.save();
+        ctx.strokeStyle = '#ef4444';
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(px0, py0);
+        ctx.lineTo(px1, py1);
+        ctx.stroke();
+        ctx.restore();
+        pts.forEach((pt, idx) => {
+          const px = mapValueToPixel(pt.theo, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed);
+          const py = mapValueToPixel(pt.emp, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+          drawSymbol(ctx, 'circle', px, py, Math.max(3.5, c.symbolSize), c.color, c.symbolBorder);
+          renderedPointsRef.current.push({ px, py, x: pt.theo, y: pt.emp, index: idx, curveId: c.id, seriesName: c.name, color: c.color });
+        });
+        ctx.restore();
+        continue;
+      }
+
+      if (cType === 'residuals') {
+        const yZero = mapValueToPixel(0, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+        const meanY = s.ys.reduce((a, b) => a + b, 0) / Math.max(s.ys.length, 1);
+        const sd = Math.sqrt(s.ys.reduce((acc, v) => acc + (v - meanY) ** 2, 0) / Math.max(s.ys.length - 1, 1));
+        ctx.save();
+        ctx.strokeStyle = '#64748b';
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(left, yZero);
+        ctx.lineTo(right, yZero);
+        ctx.stroke();
+        if (sd > 0) {
+          ctx.strokeStyle = '#94a3b8';
+          ctx.setLineDash([2, 3]);
+          for (const g of [sd, -sd]) {
+            const yg = mapValueToPixel(g, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+            ctx.beginPath();
+            ctx.moveTo(left, yg);
+            ctx.lineTo(right, yg);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+        s.xs.forEach((xv, idx) => {
+          const px = mapValueToPixel(xv, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed);
+          const py = mapValueToPixel(s.ys[idx], yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+          if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+          ctx.beginPath();
+          ctx.moveTo(px, yZero);
+          ctx.lineTo(px, py);
+          ctx.stroke();
+          drawSymbol(ctx, 'circle', px, py, Math.max(3.5, c.symbolSize), c.color, c.symbolBorder);
+          renderedPointsRef.current.push({ px, py, x: xv, y: s.ys[idx], index: idx, curveId: c.id, seriesName: c.name, color: c.color });
+        });
+        ctx.restore();
+        continue;
+      }
+
+      if (cType === 'nyquist') {
+        const yZero = mapValueToPixel(0, yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed);
+        const xZero = mapValueToPixel(0, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed);
+        ctx.save();
+        ctx.strokeStyle = '#94a3b8';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(left, yZero);
+        ctx.lineTo(right, yZero);
+        ctx.moveTo(xZero, top);
+        ctx.lineTo(xZero, bottom);
+        ctx.stroke();
+        ctx.restore();
+        const mappedN = s.xs
+          .map((xv, i) => ({
+            px: mapValueToPixel(xv, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed),
+            py: mapValueToPixel(s.ys[i], yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed),
+            idx: i,
+          }))
+          .filter((p) => Number.isFinite(p.px) && Number.isFinite(p.py));
+        if (mappedN.length > 1) {
+          ctx.beginPath();
+          mappedN.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.px, p.py) : ctx.lineTo(p.px, p.py)));
+          ctx.stroke();
+          const mid = Math.floor(mappedN.length / 2);
+          if (mid >= 1) drawArrowHead(ctx, mappedN[mid - 1].px, mappedN[mid - 1].py, mappedN[mid].px, mappedN[mid].py, 7);
+        }
+        mappedN.forEach((p) => {
+          drawSymbol(ctx, 'circle', p.px, p.py, Math.max(3, c.symbolSize), c.color, c.symbolBorder);
+          renderedPointsRef.current.push({ px: p.px, py: p.py, x: s.xs[p.idx], y: s.ys[p.idx], index: p.idx, curveId: c.id, seriesName: c.name, color: c.color });
+        });
+        ctx.restore();
+        continue;
+      }
+
+      if (cType === 'bode') {
+        const mappedB = s.xs
+          .map((xv, i) => ({
+            px: mapValueToPixel(xv, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed),
+            py: mapValueToPixel(s.ys[i], yDom.min, yDom.max, bottom, top, yAx.scale, yAx.reversed),
+            phase: s.zs[i],
+            idx: i,
+          }))
+          .filter((p) => Number.isFinite(p.px) && Number.isFinite(p.py));
+        if (mappedB.length > 1) {
+          ctx.beginPath();
+          mappedB.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.px, p.py) : ctx.lineTo(p.px, p.py)));
+          ctx.stroke();
+          if (s.zs.length === s.xs.length) {
+            ctx.save();
+            ctx.strokeStyle = '#ea580c';
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            mappedB.forEach((p, idx) => {
+              const pyPh = bottom - ((p.phase + 180) / 360) * height;
+              if (idx === 0) ctx.moveTo(p.px, pyPh);
+              else ctx.lineTo(p.px, pyPh);
+            });
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+        mappedB.forEach((p) =>
+          renderedPointsRef.current.push({ px: p.px, py: p.py, x: s.xs[p.idx], y: s.ys[p.idx], index: p.idx, curveId: c.id, seriesName: c.name, color: c.color }),
+        );
+        ctx.restore();
+        continue;
+      }
+
       // Standard XY / Line / Scatter / Area / Stem / Step / Bubble / Error bars
       const rawPts = s.xs.map((xv, i) => ({ x: xv, y: s.ys[i], origIndex: i }));
       const pts = rawPts.length > 4000 ? downsampleLTTB(rawPts, 2500) : rawPts;
@@ -1462,7 +1766,8 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
     ctx.strokeRect(left, top, width, height);
 
     ctx.font = `${Math.max(10, graph.style.fontSize - 1)}px ${graph.style.fontFamily}`;
-    ctx.textAlign = 'center';
+    const rotRad = -((primaryXAxis.tickRotation || 0) * Math.PI) / 180;
+    ctx.textAlign = rotRad !== 0 ? 'right' : 'center';
     ctx.textBaseline = 'top';
     for (const t of xDomain.ticks) {
       const px = mapValueToPixel(t, xDomain.min, xDomain.max, left, right, primaryXAxis.scale, primaryXAxis.reversed);
@@ -1471,7 +1776,29 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
       ctx.moveTo(px, bottom);
       ctx.lineTo(px, bottom + 5);
       ctx.stroke();
-      ctx.fillText(formatTickValue(t, primaryXAxis.tickFormat, primaryXAxis.tickDecimals, primaryXAxis.scale), px, bottom + 8);
+      const label = formatTickValue(t, primaryXAxis.tickFormat, primaryXAxis.tickDecimals, primaryXAxis.scale);
+      if (Math.abs(rotRad) > 0.01) {
+        ctx.save();
+        ctx.translate(px, bottom + 8);
+        ctx.rotate(rotRad);
+        ctx.fillText(label, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.fillText(label, px, bottom + 8);
+      }
+    }
+
+    if (primaryXAxis.axisBreak?.enabled) {
+      const bx = left + width * 0.28;
+      ctx.fillStyle = graph.style.plotBackground;
+      ctx.fillRect(bx - 5, bottom - 4, 10, 8);
+      ctx.beginPath();
+      ctx.moveTo(bx - 4, bottom + 5);
+      ctx.lineTo(bx - 1, bottom - 5);
+      ctx.moveTo(bx + 1, bottom + 5);
+      ctx.lineTo(bx + 4, bottom - 5);
+      ctx.stroke();
+      ctx.fillStyle = '#1e293b';
     }
 
     ctx.textAlign = 'right';
@@ -1484,6 +1811,19 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
       ctx.lineTo(left, py);
       ctx.stroke();
       ctx.fillText(formatTickValue(t, primaryYAxis.tickFormat, primaryYAxis.tickDecimals, primaryYAxis.scale), left - 8, py);
+    }
+
+    if (primaryYAxis.axisBreak?.enabled) {
+      const by = bottom - height * 0.28;
+      ctx.fillStyle = graph.style.plotBackground;
+      ctx.fillRect(left - 4, by - 5, 8, 10);
+      ctx.beginPath();
+      ctx.moveTo(left - 5, by + 4);
+      ctx.lineTo(left + 5, by + 1);
+      ctx.moveTo(left - 5, by - 1);
+      ctx.lineTo(left + 5, by - 4);
+      ctx.stroke();
+      ctx.fillStyle = '#1e293b';
     }
 
     // Secondary Right Y & Top X Axes
@@ -1608,6 +1948,12 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
       return;
     }
 
+    if (mode === 'add_arrow' || mode === 'add_rect' || mode === 'add_band') {
+      setDrawBox({ startX: mx, startY: my, curX: mx, curY: my });
+      setDragState({ kind: 'zoom_box', startX: mx, startY: my, origX: mx, origY: my });
+      return;
+    }
+
     if (mode === 'zoom_box') {
       setZoomBox({ startX: mx, startY: my, curX: mx, curY: my });
       setDragState({ kind: 'zoom_box', startX: mx, startY: my, origX: mx, origY: my });
@@ -1719,7 +2065,11 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
 
     if (!dragState) return;
     if (dragState.kind === 'zoom_box') {
-      setZoomBox((zb) => (zb ? { ...zb, curX: mx, curY: my } : null));
+      if (drawBox) {
+        setDrawBox((db) => (db ? { ...db, curX: mx, curY: my } : null));
+      } else {
+        setZoomBox((zb) => (zb ? { ...zb, curX: mx, curY: my } : null));
+      }
     } else if (dragState.kind === 'legend') {
       const nx = Math.max(0, Math.min(0.9, dragState.origX + (mx - dragState.startX) / plotBox.width));
       const ny = Math.max(0, Math.min(0.9, dragState.origY + (my - dragState.startY) / plotBox.height));
@@ -1754,13 +2104,55 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
     }
   };
 
+  const pushZoomHistory = () => {
+    setZoomHistory((prev) => [
+      ...prev.slice(-14),
+      {
+        xMin: primaryXAxis.min,
+        xMax: primaryXAxis.max,
+        xAuto: primaryXAxis.autoRange,
+        yMin: primaryYAxis.min,
+        yMax: primaryYAxis.max,
+        yAuto: primaryYAxis.autoRange,
+      },
+    ]);
+  };
+
   const handleMouseUp = () => {
+    if (dragState?.kind === 'zoom_box' && drawBox) {
+      const x1 = invertPixelToValue(drawBox.startX, xDomain.min, xDomain.max, plotBox.left, plotBox.right, primaryXAxis.scale, primaryXAxis.reversed);
+      const y1 = invertPixelToValue(drawBox.startY, yDomain.min, yDomain.max, plotBox.bottom, plotBox.top, primaryYAxis.scale, primaryYAxis.reversed);
+      const x2 = invertPixelToValue(drawBox.curX, xDomain.min, xDomain.max, plotBox.left, plotBox.right, primaryXAxis.scale, primaryXAxis.reversed);
+      const y2 = invertPixelToValue(drawBox.curY, yDomain.min, yDomain.max, plotBox.bottom, plotBox.top, primaryYAxis.scale, primaryYAxis.reversed);
+      if (Math.hypot(drawBox.curX - drawBox.startX, drawBox.curY - drawBox.startY) > 6) {
+        const type = mode === 'add_arrow' ? 'arrow' : mode === 'add_band' ? 'band' : 'rect';
+        const ann: GraphAnnotation = {
+          id: `ann-${crypto.randomUUID().slice(0, 6)}`,
+          type,
+          x: x1,
+          y: y1,
+          x2,
+          y2,
+          color: type === 'band' ? '#2563eb' : '#0f172a',
+          fillColor: type === 'band' ? 'rgba(37,99,235,0.14)' : 'rgba(15,23,42,0.08)',
+          lineWidth: 1.6,
+        };
+        mutateGraph((g) => ({ ...g, annotations: [...g.annotations, ann] }));
+        setSelectedObject({ kind: 'annotation', graphId: graph.id, annotationId: ann.id });
+        setMode('select');
+      }
+      setDrawBox(null);
+      setDragState(null);
+      return;
+    }
+
     if (dragState?.kind === 'zoom_box' && zoomBox) {
       const xPx0 = Math.max(plotBox.left, Math.min(zoomBox.startX, zoomBox.curX));
       const xPx1 = Math.min(plotBox.right, Math.max(zoomBox.startX, zoomBox.curX));
       const yPx0 = Math.max(plotBox.top, Math.min(zoomBox.startY, zoomBox.curY));
       const yPx1 = Math.min(plotBox.bottom, Math.max(zoomBox.startY, zoomBox.curY));
       if (xPx1 - xPx0 > 8 && yPx1 - yPx0 > 8) {
+        pushZoomHistory();
         const xA = invertPixelToValue(xPx0, xDomain.min, xDomain.max, plotBox.left, plotBox.right, primaryXAxis.scale, primaryXAxis.reversed);
         const xB = invertPixelToValue(xPx1, xDomain.min, xDomain.max, plotBox.left, plotBox.right, primaryXAxis.scale, primaryXAxis.reversed);
         const yA = invertPixelToValue(yPx1, yDomain.min, yDomain.max, plotBox.bottom, plotBox.top, primaryYAxis.scale, primaryYAxis.reversed);
@@ -1859,7 +2251,28 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
           className={`btn ${mode === 'add_text' ? 'btn-primary' : ''}`}
           onClick={() => setMode('add_text')}
         >
-          <Type size={13} /> Add Text
+          <Type size={13} /> Text
+        </button>
+        <button
+          className={`btn ${mode === 'add_arrow' ? 'btn-primary' : ''}`}
+          onClick={() => setMode('add_arrow')}
+          title="Drag on canvas to draw arrow callout"
+        >
+          Arrow
+        </button>
+        <button
+          className={`btn ${mode === 'add_rect' ? 'btn-primary' : ''}`}
+          onClick={() => setMode('add_rect')}
+          title="Drag on canvas to draw rectangle"
+        >
+          Rect
+        </button>
+        <button
+          className={`btn ${mode === 'add_band' ? 'btn-primary' : ''}`}
+          onClick={() => setMode('add_band')}
+          title="Drag on canvas to highlight X band"
+        >
+          Band
         </button>
         <button
           className="btn"
@@ -1868,6 +2281,26 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
         >
           <Layers size={13} /> {rightAxis ? '- Sec Y' : '+ Sec Y'}
         </button>
+        {zoomHistory.length > 0 && (
+          <button
+            className="btn"
+            onClick={() => {
+              const prev = zoomHistory[zoomHistory.length - 1];
+              setZoomHistory((h) => h.slice(0, -1));
+              mutateGraph((g) => ({
+                ...g,
+                axes: g.axes.map((a) => {
+                  if (a.id === primaryXAxis.id) return { ...a, autoRange: prev.xAuto, min: prev.xMin, max: prev.xMax };
+                  if (a.id === primaryYAxis.id) return { ...a, autoRange: prev.yAuto, min: prev.yMin, max: prev.yMax };
+                  return a;
+                }),
+              }));
+            }}
+            title="Restore previous zoom view"
+          >
+            Zoom Back
+          </button>
+        )}
         <button
           className="btn"
           onClick={() =>
@@ -1953,47 +2386,74 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
             cursor:
               mode === 'pan'
                 ? 'grab'
-                : mode === 'add_text' || mode === 'zoom_box'
+                : mode === 'add_text' || mode === 'add_arrow' || mode === 'add_rect' || mode === 'add_band' || mode === 'zoom_box'
                   ? 'crosshair'
                   : 'default',
           }}
         />
-        {zoomBox && (
-          <div
-            style={{
-              position: 'absolute',
-              left: Math.min(zoomBox.startX, zoomBox.curX),
-              top: Math.min(zoomBox.startY, zoomBox.curY),
-              width: Math.abs(zoomBox.curX - zoomBox.startX),
-              height: Math.abs(zoomBox.curY - zoomBox.startY),
-              border: '1.5px dashed #2563eb',
-              background: 'rgba(37, 99, 235, 0.14)',
-              pointerEvents: 'none',
-            }}
-          />
-        )}
+        {(zoomBox || drawBox) && (() => {
+          const box = zoomBox ?? drawBox!;
+          return (
+            <div
+              style={{
+                position: 'absolute',
+                left: Math.min(box.startX, box.curX),
+                top: Math.min(box.startY, box.curY),
+                width: Math.abs(box.curX - box.startX),
+                height: Math.abs(box.curY - box.startY),
+                border: zoomBox ? '1.5px dashed #2563eb' : '1.5px solid #0f172a',
+                background: zoomBox ? 'rgba(37, 99, 235, 0.14)' : 'rgba(15, 23, 42, 0.08)',
+                pointerEvents: 'none',
+              }}
+            />
+          );
+        })()}
         {selectedPoint && (
           <div
             className="mono"
             style={{
               position: 'absolute',
-              left: Math.min(size.width - 210, Math.max(8, selectedPoint.px + 10)),
-              top: Math.max(8, selectedPoint.py - 38),
+              left: Math.min(size.width - 230, Math.max(8, selectedPoint.px + 10)),
+              top: Math.max(8, selectedPoint.py - 46),
               background: 'rgba(15, 23, 42, 0.92)',
               color: '#f8fafc',
-              padding: '4px 8px',
+              padding: '5px 8px',
               borderRadius: 4,
               fontSize: 11,
               borderLeft: `3px solid ${selectedPoint.color}`,
-              pointerEvents: 'none',
             }}
           >
             <div>
-              <strong>{selectedPoint.seriesName}</strong> #{selectedPoint.index + 1}
+              <strong>{selectedPoint.seriesName}</strong> (Row #{selectedPoint.index + 1})
             </div>
             <div>
               X: {selectedPoint.x.toPrecision(5)}, Y: {selectedPoint.y.toPrecision(5)}
             </div>
+            <button
+              style={{
+                marginTop: 3,
+                fontSize: 10,
+                padding: '1px 6px',
+                borderRadius: 3,
+                border: '1px solid #64748b',
+                background: 'rgba(255,255,255,0.12)',
+                color: '#f8fafc',
+                cursor: 'pointer',
+              }}
+              onClick={() => {
+                const c = graph.curves.find((cv) => cv.id === selectedPoint.curveId);
+                if (c?.workbookId && c?.sheetId && c?.yColId) {
+                  setSelectedObject({
+                    kind: 'column',
+                    workbookId: c.workbookId,
+                    sheetId: c.sheetId,
+                    columnId: c.yColId,
+                  });
+                }
+              }}
+            >
+              Sync Source Column
+            </button>
           </div>
         )}
         {hoverReadout && (

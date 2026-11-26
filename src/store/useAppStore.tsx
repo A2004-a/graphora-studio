@@ -14,6 +14,7 @@ import type {
   ScriptDocument,
   TemplatePreset,
   WorkbookDocument,
+  WorkflowDocument,
 } from '../types/project';
 import { createEmptyProject } from '../core/project/projectManager';
 import { buildSampleProject, type SampleProjectId } from '../core/project/sampleProjects';
@@ -89,6 +90,7 @@ interface AppContextValue {
   addFigure: (fig: FigureDocument) => void;
   addReport: (rep: ReportDocument) => void;
   addScript: (scr: ScriptDocument) => void;
+  addWorkflow: (wf: WorkflowDocument) => void;
   addTemplate: (tpl: TemplatePreset) => void;
 }
 
@@ -452,6 +454,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [openDocument, updateProject],
   );
 
+  const addWorkflow = useCallback(
+    (wf: WorkflowDocument) => {
+      updateProject((p) => ({ ...p, workflows: [...(p.workflows ?? []), wf] }));
+      openDocument(wf.id, 'workflow', wf.name);
+    },
+    [openDocument, updateProject],
+  );
+
   const addTemplate = useCallback(
     (tpl: TemplatePreset) => {
       updateProject((p) => ({ ...p, templates: [...p.templates, tpl] }));
@@ -515,6 +525,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       addFigure,
       addReport,
       addScript,
+      addWorkflow,
       addTemplate,
     }),
     [
@@ -529,6 +540,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       addMatrix,
       addReport,
       addScript,
+      addWorkflow,
       addTemplate,
       addWorkbook,
       appendHistory,

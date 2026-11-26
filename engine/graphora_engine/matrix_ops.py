@@ -182,4 +182,104 @@ def process_matrix(payload: dict[str, Any]) -> dict[str, Any]:
                     z_col.append(float(val))
         return {"x": x_col, "y": y_col, "z": z_col}
 
+    if op == "linalg":
+        if np.any(~np.isfinite(mat)):
+            raise ValidationError("Linear algebra operations require all finite matrix entries.")
+        sub_op = (payload.get("subOp") or "eigen").lower()
+        rows, cols = mat.shape
+        rank = int(np.linalg.matrix_rank(mat))
+        frob = float(np.linalg.norm(mat, ord="fro"))
+        if sub_op in {"determinant", "inverse", "eigen"} and rows != cols:
+            raise ValidationError(f"'{sub_op}' requires a square matrix (got {rows}x{cols}).")
+
+        if sub_op == "determinant":
+            det_val = float(np.linalg.det(mat))
+            trace_val = float(np.trace(mat))
+            return {
+                "operation": "linalg",
+                "subOp": sub_op,
+                "determinant": safe_json_float(det_val),
+                "trace": safe_json_float(trace_val),
+                "rank": rank,
+                "frobeniusNorm": safe_json_float(frob),
+            }
+
+        if sub_op == "inverse":
+            det_val = float(np.linalg.det(mat))
+            used_pinv = abs(det_val) < 1e-10
+            inv_m = np.linalg.pinv(mat) if used_pinv else np.linalg.inv(mat)
+            return {
+                "operation": "linalg",
+                "subOp": sub_op,
+                "determinant": safe_json_float(det_val),
+                "usedPseudoinverse": used_pinv,
+                "rank": rank,
+                "data": [[safe_json_float(v) for v in row] for row in inv_m],
+            }
+
+        if sub_op == "eigen":
+            vals, vecs = np.linalg.eig(mat)
+            evals_str = [f"{float(v.real):.5g}" if abs(v.imag) < 1e-10 else f"{float(v.real):.4g}{float(v.imag):+.4g}j" for v in vals]
+            return {
+                "operation": "linalg",
+                "subOp": sub_op,
+                "eigenvaluesReal": [safe_json_float(float(v.real)) for v in vals],
+                "eigenvaluesFormatted": evals_str,
+                "eigenvectorsReal": [[safe_json_float(float(v.real)) for v in row] for row in vecs],
+                "rank": rank,
+            }
+
+        if sub_op == "svd":
+            u_m, s_vals, _vt_m = np.linalg.svd(mat, full_matrices=False)
+            cond = float(s_vals[0] / s_vals[-1]) if s_vals.size and s_vals[-1] > 1e-12 else None
+            return {
+                "operation": "linalg",
+                "subOp": sub_op,
+                "singularValues": safe_json_list(s_vals),
+                "rank": rank,
+                "conditionNumber": safe_json_float(cond),
+                "data": [[safe_json_float(v) for v in row] for row in u_m],
+            }
+
+        if sub_op == "solve":
+            b_raw = payload.get("bVector") or []
+            b_vec = np.asarray([float(v) for v in b_raw], dtype=np.float64)
+            if b_vec.shape[0] != rows:
+                raise ValidationError(f"Right-hand vector b length ({b_vec.shape[0]}) must match matrix rows ({rows}).")
+            if rows == cols and abs(float(np.linalg.det(mat))) >= 1e-10:
+                x_sol = np.linalg.solve(mat, b_vec)
+            else:
+                x_sol, _, _, _ = np.linalg.lstsq(mat, b_vec, rcond=None)
+            residual_norm = float(np.linalg.norm(mat @ x_sol - b_vec))
+            return {
+                "operation": "linalg",
+                "subOp": sub_op,
+                "solution": safe_json_list(x_sol),
+                "residualNorm": safe_json_float(residual_norm),
+                "rank": rank,
+            }
+
+        raise ValidationError(f"Unsupported linear algebra subOp '{sub_op}'.")
+
+    if op == "binary":
+        mat_b = _to_matrix(payload.get("matrixB") or [])
+        bop = (payload.get("binaryOp") or "add").lower()
+        if bop in {"add", "sub"}:
+            if mat.shape != mat_b.shape:
+                raise ValidationError(f"Matrix dimensions must match for {bop} ({mat.shape} vs {mat_b.shape}).")
+            out = mat + mat_b if bop == "add" else mat - mat_b
+        elif bop == "matmul":
+            if mat.shape[1] != mat_b.shape[0]:
+                raise ValidationError(f"Inner dimensions must match for A@B ({mat.shape} vs {mat_b.shape}).")
+            out = mat @ mat_b
+        else:
+            raise ValidationError(f"Unsupported matrix binaryOp '{bop}'.")
+        return {
+            "operation": "binary",
+            "binaryOp": bop,
+            "rows": int(out.shape[0]),
+            "cols": int(out.shape[1]),
+            "data": [[safe_json_float(v) for v in row] for row in out],
+        }
+
     raise ValidationError(f"Unsupported matrix operation '{op}'.")

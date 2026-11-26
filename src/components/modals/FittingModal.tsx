@@ -58,7 +58,14 @@ interface FitResponse {
   xData: number[];
   yPredicted: number[];
   residuals: number[];
-  curve: { x: number[]; y: number[] };
+  curve: {
+    x: number[];
+    y: number[];
+    ci95Lower?: (number | null)[] | null;
+    ci95Upper?: (number | null)[] | null;
+    pi95Lower?: (number | null)[] | null;
+    pi95Upper?: (number | null)[] | null;
+  };
   warnings: string[];
 }
 
@@ -218,6 +225,58 @@ export const FittingModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
       });
       fitCurveObj.layerId = g.layers[0].id;
       g.curves.push(fitCurveObj);
+      if (result.curve.ci95Lower && result.curve.ci95Upper) {
+        g.curves.push(
+          {
+            id: `curve-ci-lo-${crypto.randomUUID().slice(0, 6)}`,
+            name: '95% CI Lower',
+            layerId: g.layers[0].id,
+            chartType: 'line',
+            workbookId: wb.id,
+            sheetId: sheet.id,
+            xColId: xCol.id,
+            yColId: yCol.id,
+            color: '#94a3b8',
+            lineWidth: 1.1,
+            lineOpacity: 0.8,
+            linePattern: 'dashed',
+            symbol: 'none',
+            symbolSize: 2,
+            symbolFill: '#94a3b8',
+            symbolBorder: '#fff',
+            symbolOpacity: 1,
+            visible: true,
+            order: 11,
+            errorBar: { mode: 'none', capSize: 4, lineWidth: 1 },
+            inlineX: result.curve.x,
+            inlineY: result.curve.ci95Lower,
+          },
+          {
+            id: `curve-ci-hi-${crypto.randomUUID().slice(0, 6)}`,
+            name: '95% CI Upper',
+            layerId: g.layers[0].id,
+            chartType: 'line',
+            workbookId: wb.id,
+            sheetId: sheet.id,
+            xColId: xCol.id,
+            yColId: yCol.id,
+            color: '#94a3b8',
+            lineWidth: 1.1,
+            lineOpacity: 0.8,
+            linePattern: 'dashed',
+            symbol: 'none',
+            symbolSize: 2,
+            symbolFill: '#94a3b8',
+            symbolBorder: '#fff',
+            symbolOpacity: 1,
+            visible: true,
+            order: 12,
+            errorBar: { mode: 'none', capSize: 4, lineWidth: 1 },
+            inlineX: result.curve.x,
+            inlineY: result.curve.ci95Upper,
+          },
+        );
+      }
       addGraph(g);
     }
 
