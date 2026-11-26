@@ -9,6 +9,46 @@ interface Props {
   matrix: MatrixDocument;
 }
 
+const MatrixCellInput: React.FC<{ value: number; onCommit: (val: number) => void }> = ({ value, onCommit }) => {
+  const [draft, setDraft] = useState(Number.isFinite(value) ? String(value) : '');
+  const [editing, setEditing] = useState(false);
+
+  return (
+    <input
+      className="mono"
+      type="text"
+      value={editing ? draft : Number.isFinite(value) ? String(value) : ''}
+      onFocus={() => {
+        setDraft(Number.isFinite(value) ? String(value) : '');
+        setEditing(true);
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        setEditing(false);
+        const num = Number(draft.trim());
+        if (draft.trim() !== '' && Number.isFinite(num)) {
+          onCommit(num);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          (e.currentTarget as HTMLInputElement).blur();
+        } else if (e.key === 'Escape') {
+          setEditing(false);
+        }
+      }}
+      style={{
+        width: 72,
+        height: 24,
+        border: 'none',
+        background: 'transparent',
+        textAlign: 'right',
+        padding: '0 6px',
+      }}
+    />
+  );
+};
+
 export const MatrixView: React.FC<Props> = ({ matrix }) => {
   const { updateProject, addGraph, addWorkbook, appendHistory, logConsole } = useAppStore();
   const [expr, setExpr] = useState('z * 1.0');
@@ -220,29 +260,16 @@ export const MatrixView: React.FC<Props> = ({ matrix }) => {
                 <th style={{ textAlign: 'center' }}>R{rIdx + 1}</th>
                 {row.slice(0, 64).map((val, cIdx) => (
                   <td key={cIdx} style={{ padding: 0 }}>
-                    <input
-                      className="mono"
-                      type="number"
-                      step="any"
-                      value={Number.isFinite(val) ? val : ''}
-                      onChange={(e) => {
-                        const num = Number(e.target.value);
-                        if (!Number.isFinite(num)) return;
+                    <MatrixCellInput
+                      value={val}
+                      onCommit={(num) =>
                         mutateMatrix((m) => ({
                           ...m,
                           data: m.data.map((rr, ri) =>
                             ri === rIdx ? rr.map((cc, ci) => (ci === cIdx ? num : cc)) : rr,
                           ),
-                        }));
-                      }}
-                      style={{
-                        width: 72,
-                        height: 24,
-                        border: 'none',
-                        background: 'transparent',
-                        textAlign: 'right',
-                        padding: '0 6px',
-                      }}
+                        }))
+                      }
                     />
                   </td>
                 ))}

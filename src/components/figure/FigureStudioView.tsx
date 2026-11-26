@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, Grid, Plus, Trash2 } from 'lucide-react';
 import type { FigureDocument, FigureItem } from '../../types/project';
 import { useAppStore } from '../../store/useAppStore';
@@ -12,6 +12,12 @@ export const FigureStudioView: React.FC<Props> = ({ figure, onExportFigure }) =>
   const { project, updateProject, selectedObject, setSelectedObject } = useAppStore();
   const [dragInfo, setDragInfo] = useState<{ itemId: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
   const [selectedGraphToAdd, setSelectedGraphToAdd] = useState<string>(project.graphs[0]?.id ?? '');
+
+  useEffect(() => {
+    if ((!selectedGraphToAdd || !project.graphs.some((g) => g.id === selectedGraphToAdd)) && project.graphs[0]) {
+      setSelectedGraphToAdd(project.graphs[0].id);
+    }
+  }, [project.graphs, selectedGraphToAdd]);
 
   const mutateFigure = (fn: (f: FigureDocument) => FigureDocument, recordUndo = true) => {
     updateProject(
@@ -61,20 +67,38 @@ export const FigureStudioView: React.FC<Props> = ({ figure, onExportFigure }) =>
     const panelW = (figure.width - pad * (cols + 1)) / cols;
     const rows = Math.ceil(graphs.length / cols);
     const panelH = (figure.height - pad * (rows + 1)) / rows;
+    const newPositions = new Map<string, { x: number; y: number }>();
+    graphs.forEach((g, idx) => {
+      const c = idx % cols;
+      const r = Math.floor(idx / cols);
+      newPositions.set(g.id, {
+        x: Math.round(pad + c * (panelW + pad)),
+        y: Math.round(pad + r * (panelH + pad)),
+      });
+    });
+    const labels = figure.items.filter((i) => i.type === 'label');
     mutateFigure((f) => ({
       ...f,
       items: f.items.map((item) => {
-        if (item.type !== 'graph') return item;
-        const idx = graphs.findIndex((g) => g.id === item.id);
-        const c = idx % cols;
-        const r = Math.floor(idx / cols);
-        return {
-          ...item,
-          x: Math.round(pad + c * (panelW + pad)),
-          y: Math.round(pad + r * (panelH + pad)),
-          width: Math.round(panelW),
-          height: Math.round(panelH),
-        };
+        if (item.type === 'graph') {
+          const pos = newPositions.get(item.id);
+          return pos
+            ? {
+                ...item,
+                x: pos.x,
+                y: pos.y,
+                width: Math.round(panelW),
+                height: Math.round(panelH),
+              }
+            : item;
+        }
+        if (item.type === 'label') {
+          const lIdx = labels.findIndex((l) => l.id === item.id);
+          const pairedGraph = graphs[lIdx];
+          const pos = pairedGraph ? newPositions.get(pairedGraph.id) : undefined;
+          return pos ? { ...item, x: pos.x + 8, y: pos.y + 4 } : item;
+        }
+        return item;
       }),
     }));
   };
@@ -278,6 +302,49 @@ export const FigureStudioView: React.FC<Props> = ({ figure, onExportFigure }) =>
                             const ymax = allY.length ? Math.max(...allY) : 1;
                             const mx = (v: number) => 36 + ((v - xmin) / Math.max(xmax - xmin, 1e-9)) * 260;
                             const my = (v: number) => 146 - ((v - ymin) / Math.max(ymax - ymin, 1e-9)) * 124;
+                            const ct = linkedGraph.chartType;
+                            const linkedMat = linkedGraph.matrixId ? project.matrices.find((m) => m.id === linkedGraph.matrixId) : undefined;
+                            if (linkedMat && (ct === 'heatmap' || ct === 'contour' || ct === 'surface3d')) {
+                              const flat = linkedMat.data.flat().filter(Number.isFinite);
+                              const z0 = Math.min(...flat);
+                              const sp = Math.max(Math.max(...flat) - z0, 1e-9);
+                              const nr = Math.min(linkedMat.data.length, 16);
+                              const nc = Math.min(linkedMat.data[0]?.length ?? 1, 16);
+                              return Array.from({ length: nr }, (_, r) =>
+                                Array.from({ length: nc }, (_, c) => {
+                                  const t = (linkedMat.data[Math.floor((r / nr) * linkedMat.data.length)][Math.floor((c / nc) * (linkedMat.data[0]?.length ?? 1))] - z0) / sp;
+                                  const gCol = Math.round(40 + t * 195);
+                                  return (
+                                    <rect
+                                      key={`${r}-${c}`}
+                                      x={34 + (c / nc) * 266}
+                                      y={16 + (r / nr) * 134}
+                                      width={Math.ceil(266 / nc)}
+                                      height={Math.ceil(134 / nr)}
+                                      fill={`rgb(${Math.round(68 + 185 * t)}, ${gCol}, ${Math.round(180 - 90 * t)})`}
+                                    />
+                                  );
+                                }),
+                              );
+                            }
+                            if (ct === 'bar' || ct === 'column' || ct === 'stacked_bar' || ct === 'grouped_bar') {
+                              return seriesData.map((s) =>
+                                s.ys.slice(0, 24).map((yv, i) => {
+                                  const bw = Math.max(4, 240 / Math.max(s.ys.length, 1) - 2);
+                                  const bh = Math.max(2, 146 - my(yv));
+                                  return <rect key={`${s.c.id}-${i}`} x={38 + (i / Math.max(s.ys.length, 1)) * 256} y={my(yv)} width={bw} height={bh} fill={s.c.color} opacity={0.8} />;
+                                }),
+                              );
+                            }
+                            if (ct === 'ecdf') {
+                              return seriesData.map((s) => {
+                                const sorted = [...s.ys].sort((a, b) => a - b);
+                                const eMin = sorted[0] ?? 0;
+                                const eMax = sorted[sorted.length - 1] ?? 1;
+                                const pts = sorted.map((v, i) => `${(36 + ((v - eMin) / Math.max(eMax - eMin, 1e-9)) * 260).toFixed(1)},${(146 - ((i + 1) / Math.max(sorted.length, 1)) * 124).toFixed(1)}`);
+                                return <polyline key={s.c.id} fill="none" stroke={s.c.color} strokeWidth={1.8} points={pts.join(' ')} />;
+                              });
+                            }
                             return seriesData.map((s) => {
                               const step = Math.max(1, Math.floor(s.xs.length / 120));
                               const pts: string[] = [];

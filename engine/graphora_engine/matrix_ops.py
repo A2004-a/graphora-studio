@@ -73,12 +73,16 @@ def process_matrix(payload: dict[str, Any]) -> dict[str, Any]:
         return {"data": [safe_json_list(row) for row in out]}
 
     if op == "smooth":
+        if not np.any(np.isfinite(mat)):
+            raise ValidationError("Matrix contains no finite numeric entries.")
         sigma = max(0.2, float(payload.get("sigma") or 1.0))
         filled = np.where(np.isfinite(mat), mat, float(np.nanmean(mat)))
         out = ndimage.gaussian_filter(filled, sigma=sigma)
         return {"data": [safe_json_list(row) for row in out]}
 
     if op == "gradient_magnitude":
+        if not np.any(np.isfinite(mat)):
+            raise ValidationError("Matrix contains no finite numeric entries.")
         filled = np.where(np.isfinite(mat), mat, float(np.nanmean(mat)))
         dx = (x_max - x_min) / max(mat.shape[1] - 1, 1)
         dy = (y_max - y_min) / max(mat.shape[0] - 1, 1)
@@ -87,6 +91,8 @@ def process_matrix(payload: dict[str, Any]) -> dict[str, Any]:
         return {"data": [safe_json_list(row) for row in out]}
 
     if op == "resize":
+        if not np.any(np.isfinite(mat)):
+            raise ValidationError("Matrix contains no finite numeric entries.")
         new_rows = max(2, min(int(payload.get("rows") or mat.shape[0]), 512))
         new_cols = max(2, min(int(payload.get("cols") or mat.shape[1]), 512))
         zoom_y = new_rows / mat.shape[0]
@@ -100,8 +106,35 @@ def process_matrix(payload: dict[str, Any]) -> dict[str, Any]:
         if not expr_txt or "__" in expr_txt or "import" in expr_txt:
             raise ValidationError("Invalid matrix transform expression.")
         z_sym, x_sym, y_sym = sp.symbols("z x y", real=True)
-        local = {"z": z_sym, "x": x_sym, "y": y_sym, "sin": sp.sin, "cos": sp.cos, "exp": sp.exp, "sqrt": sp.sqrt, "log": sp.log, "abs": sp.Abs}
-        expr = parse_expr(expr_txt, local_dict=local, transformations=standard_transformations + (convert_xor,))
+        local = {
+            "z": z_sym,
+            "x": x_sym,
+            "y": y_sym,
+            "sin": sp.sin,
+            "cos": sp.cos,
+            "tan": sp.tan,
+            "exp": sp.exp,
+            "sqrt": sp.sqrt,
+            "log": sp.log,
+            "ln": sp.log,
+            "abs": sp.Abs,
+            "pi": sp.pi,
+            "E": sp.E,
+        }
+        safe_globals = {
+            "__builtins__": {},
+            "Integer": sp.Integer,
+            "Float": sp.Float,
+            "Rational": sp.Rational,
+            "Symbol": sp.Symbol,
+            "Function": sp.Function,
+        }
+        expr = parse_expr(
+            expr_txt,
+            local_dict=local,
+            global_dict=safe_globals,
+            transformations=standard_transformations + (convert_xor,),
+        )
         fn = sp.lambdify((z_sym, x_sym, y_sym), expr, modules=["numpy"])
         xs = np.linspace(x_min, x_max, mat.shape[1])
         ys = np.linspace(y_min, y_max, mat.shape[0])
@@ -111,6 +144,8 @@ def process_matrix(payload: dict[str, Any]) -> dict[str, Any]:
         return {"data": [safe_json_list(row) for row in out]}
 
     if op == "contours":
+        if not np.any(np.isfinite(mat)):
+            raise ValidationError("Matrix contains no finite numeric entries.")
         levels_count = max(2, min(int(payload.get("levels") or 8), 30))
         filled = np.where(np.isfinite(mat), mat, float(np.nanmean(mat)))
         zmin, zmax = float(np.min(filled)), float(np.max(filled))

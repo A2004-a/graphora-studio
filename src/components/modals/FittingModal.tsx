@@ -63,8 +63,8 @@ interface FitResponse {
 }
 
 export const FittingModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { project, updateProject, addAnalysisResult, addGraph, appendHistory, logConsole } = useAppStore();
-  const [wbId, setWbId] = useState(project.workbooks[0]?.id ?? '');
+  const { project, activeWorkbook, activeGraph, updateProject, addAnalysisResult, addGraph, appendHistory, logConsole } = useAppStore();
+  const [wbId, setWbId] = useState(activeWorkbook?.id ?? project.workbooks[0]?.id ?? '');
   const wb = project.workbooks.find((w) => w.id === wbId) ?? project.workbooks[0];
   const [sheetId, setSheetId] = useState(wb?.activeSheetId ?? wb?.sheets[0]?.id ?? '');
   const sheet = wb?.sheets.find((s) => s.id === sheetId) ?? wb?.sheets[0];
@@ -146,10 +146,12 @@ export const FittingModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
       payload: result as unknown as Record<string, unknown>,
     });
 
-    // Overlay onto existing linked graph or create one
-    const existingGraph = project.graphs.find((g) =>
-      g.curves.some((c) => c.workbookId === wb.id && c.sheetId === sheet.id && c.yColId === yCol.id),
-    );
+    // Overlay onto active or matching linked graph or create one
+    const existingGraph =
+      (activeGraph && activeGraph.curves.some((c) => c.workbookId === wb.id && c.sheetId === sheet.id) ? activeGraph : undefined) ??
+      project.graphs.find((g) =>
+        g.curves.some((c) => c.workbookId === wb.id && c.sheetId === sheet.id && c.yColId === yCol.id),
+      );
     const fitCurveObj = {
       id: `curve-fit-${crypto.randomUUID().slice(0, 6)}`,
       name: `Fit (${result.model})`,
@@ -230,10 +232,10 @@ export const FittingModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
     onClose();
   };
 
-  // Compact SVG preview geometry for fit + residuals
+  // Compact SVG preview geometry for fit + residuals (strictly aligned to result arrays)
   const svgPreview = useMemo(() => {
-    if (!result || !xCol || !yCol) return null;
-    const pts = result.xData.map((x, i) => ({ x, y: Number(yCol.values[i] ?? result.yPredicted[i] + result.residuals[i]) }));
+    if (!result) return null;
+    const pts = result.xData.map((x, i) => ({ x, y: result.yPredicted[i] + result.residuals[i] }));
     const allX = [...result.xData, ...result.curve.x];
     const allY = [...pts.map((p) => p.y), ...result.curve.y];
     const xmin = Math.min(...allX);

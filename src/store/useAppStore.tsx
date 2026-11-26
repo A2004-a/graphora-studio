@@ -25,6 +25,7 @@ import {
   savePreferences,
   saveProjectToDisk,
 } from '../services/desktopStorage';
+import { callEngine } from '../services/engineClient';
 import { deserializeProject } from '../core/project/projectManager';
 
 export interface ConsoleEntry {
@@ -59,6 +60,9 @@ interface AppContextValue {
   consoleEntries: ConsoleEntry[];
   engineOnline: boolean | null;
   recoveryAvailable: { name: string; savedAt: string; project: GraphoraProject } | null;
+  activeWorkbook: WorkbookDocument | undefined;
+  activeGraph: GraphDocument | undefined;
+  activeMatrix: MatrixDocument | undefined;
 
   updateProject: (updater: (prev: GraphoraProject) => GraphoraProject, recordUndo?: boolean) => void;
   undo: () => void;
@@ -159,13 +163,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => mq.removeEventListener('change', applyTheme);
   }, [preferences.theme]);
 
-  // Engine health check
+  // Engine health check (works in both Vite dev proxy and native Tauri runtime)
   useEffect(() => {
     let active = true;
     const ping = async () => {
       try {
-        const res = await fetch('/api/v1/health');
-        if (active) setEngineOnline(res.ok);
+        await callEngine('/api/v1/health');
+        if (active) setEngineOnline(true);
       } catch {
         if (active) setEngineOnline(false);
       }
@@ -456,6 +460,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [logConsole, updateProject],
   );
 
+  const activeTab = openTabs.find((t) => t.id === activeTabId);
+  const activeGraph =
+    (activeTab?.kind === 'graph' ? project.graphs.find((g) => g.id === activeTab.docId) : undefined) ??
+    project.graphs[0];
+  const activeMatrix =
+    (activeTab?.kind === 'matrix' ? project.matrices.find((m) => m.id === activeTab.docId) : undefined) ??
+    project.matrices[0];
+  const activeWorkbook =
+    (activeTab?.kind === 'workbook'
+      ? project.workbooks.find((w) => w.id === activeTab.docId)
+      : activeTab?.kind === 'graph' && activeGraph?.curves[0]?.workbookId
+        ? project.workbooks.find((w) => w.id === activeGraph.curves[0].workbookId)
+        : undefined) ?? project.workbooks[0];
+
   const value = useMemo<AppContextValue>(
     () => ({
       project,
@@ -469,6 +487,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       consoleEntries,
       engineOnline,
       recoveryAvailable,
+      activeWorkbook,
+      activeGraph,
+      activeMatrix,
       updateProject,
       undo,
       redo,
@@ -498,6 +519,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }),
     [
       activeTabId,
+      activeWorkbook,
+      activeGraph,
+      activeMatrix,
       addAnalysisResult,
       addFigure,
       addGraph,

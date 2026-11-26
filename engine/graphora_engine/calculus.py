@@ -133,21 +133,25 @@ def run_math_operation(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValidationError(
                 f"Frequency filtering requires uniform sampling (max spacing deviation {max_dev:.1%}). Resample uniformly first."
             )
+        if x.size <= 15:
+            raise ValidationError("Zero-phase Butterworth filtering requires at least 16 samples.")
         fs = 1.0 / dx
         nyq = 0.5 * fs
         ftype = (payload.get("filterType") or "lowpass").lower()
         cutoff = float(payload.get("cutoffHz") or (0.2 * nyq))
         order = max(1, min(int(payload.get("filterOrder") or 4), 10))
-        if ftype == "bandpass":
+        if ftype in {"bandpass", "bandstop"}:
             low = float(payload.get("lowCutoffHz") or (0.05 * nyq))
             high = float(payload.get("highCutoffHz") or (0.35 * nyq))
             if not (0 < low < high < nyq):
-                raise ValidationError(f"Bandpass cutoffs must satisfy 0 < low < high < Nyquist ({nyq:.4g}).")
-            sos = signal.butter(order, [low / nyq, high / nyq], btype="bandpass", output="sos")
-        else:
+                raise ValidationError(f"Filter cutoffs must satisfy 0 < low < high < Nyquist ({nyq:.4g}).")
+            sos = signal.butter(order, [low / nyq, high / nyq], btype=ftype, output="sos")
+        elif ftype in {"lowpass", "highpass"}:
             if not (0 < cutoff < nyq):
                 raise ValidationError(f"Cutoff frequency must satisfy 0 < cutoff < Nyquist ({nyq:.4g}).")
             sos = signal.butter(order, cutoff / nyq, btype=ftype, output="sos")
+        else:
+            raise ValidationError(f"Unsupported Butterworth filter type '{ftype}'.")
         out_y = signal.sosfiltfilt(sos, y)
         summary["samplingRate"] = safe_json_float(fs)
         summary["nyquist"] = safe_json_float(nyq)

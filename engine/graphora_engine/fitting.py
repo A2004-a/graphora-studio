@@ -17,6 +17,15 @@ from sympy.parsing.sympy_parser import (
 
 from .validation import ValidationError, align_xy_pairs, safe_json_float, safe_json_list
 
+_SAFE_SYMPY_GLOBALS = {
+    "__builtins__": {},
+    "Integer": sp.Integer,
+    "Float": sp.Float,
+    "Rational": sp.Rational,
+    "Symbol": sp.Symbol,
+    "Function": sp.Function,
+}
+
 _SAFE_SYMPY_LOCALS = {
     "x": sp.Symbol("x", real=True),
     "sin": sp.sin,
@@ -66,9 +75,11 @@ def _build_builtin_model(
     span_y = max(float(np.ptp(y)), 1e-9)
     x_min, x_max = float(np.min(x)), float(np.max(x))
     y_min, y_max = float(np.min(y)), float(np.max(y))
+    y_at_xmin = float(y[int(np.argmin(x))])
+    y_at_xmax = float(y[int(np.argmax(x))])
 
     if model_id == "linear":
-        slope = (y[-1] - y[0]) / (x[-1] - x[0]) if x[-1] != x[0] else 0.0
+        slope = (y_at_xmax - y_at_xmin) / span_x if x_max != x_min else 0.0
         intercept = float(np.mean(y) - slope * np.mean(x))
         return (
             "y = m * x + c",
@@ -109,7 +120,7 @@ def _build_builtin_model(
             "y = y0 + A * exp(-(x - x0) / tau)",
             ["y0", "A", "tau"],
             lambda xv, y0, a, tau: y0 + a * np.exp(-np.clip((xv - x_min) / tau, -500, 500)),
-            [float(y[-1]), float(y[0] - y[-1]), tau0],
+            [y_at_xmax, y_at_xmin - y_at_xmax, tau0],
             ([-np.inf, -np.inf, 1e-12], [np.inf, np.inf, np.inf]),
         )
 
@@ -119,7 +130,7 @@ def _build_builtin_model(
             "y = y0 + A * exp((x - x0) / tau)",
             ["y0", "A", "tau"],
             lambda xv, y0, a, tau: y0 + a * np.exp(np.clip((xv - x_min) / tau, -500, 500)),
-            [float(y[0]), max(span_y * 0.1, 1e-3), tau0],
+            [y_at_xmin, max(span_y * 0.1, 1e-3), tau0],
             ([-np.inf, -np.inf, 1e-12], [np.inf, np.inf, np.inf]),
         )
 
@@ -252,7 +263,7 @@ def _build_builtin_model(
 
     if model_id == "sigmoid":
         x0 = float(np.median(x))
-        k0 = 4.0 / span_x * (1.0 if y[-1] >= y[0] else -1.0)
+        k0 = 4.0 / span_x * (1.0 if y_at_xmax >= y_at_xmin else -1.0)
         return (
             "y = ymin + (ymax - ymin) / (1 + exp(-k * (x - x0)))",
             ["ymin", "ymax", "x0", "k"],
@@ -269,7 +280,7 @@ def _build_builtin_model(
             "y = A1 + (A2 - A1) / (1 + (x / x0)^p)",
             ["A1", "A2", "x0", "p"],
             lambda xv, a1, a2, x0_, p_: a1 + (a2 - a1) / (1.0 + np.power(np.maximum(xv, 1e-15) / x0_, p_)),
-            [float(y[0]), float(y[-1]), x0, 1.0],
+            [y_at_xmin, y_at_xmax, x0, 1.0],
             ([-np.inf, -np.inf, 1e-12, -20.0], [np.inf, np.inf, np.inf, 20.0]),
         )
 
@@ -351,7 +362,12 @@ def _build_custom_model(
 
     transformations = standard_transformations + (implicit_multiplication_application, convert_xor)
     try:
-        expr = parse_expr(expr_txt, local_dict=_SAFE_SYMPY_LOCALS, transformations=transformations)
+        expr = parse_expr(
+            expr_txt,
+            local_dict=_SAFE_SYMPY_LOCALS,
+            global_dict=_SAFE_SYMPY_GLOBALS,
+            transformations=transformations,
+        )
     except Exception as exc:
         raise ValidationError(f"Invalid custom equation syntax: {exc}") from exc
 

@@ -16,15 +16,21 @@ ENGINE_ROOT = Path(__file__).resolve().parents[1]
 if str(ENGINE_ROOT) not in sys.path:
     sys.path.insert(0, str(ENGINE_ROOT))
 
+from graphora_engine.calculus import run_math_operation
 from graphora_engine.data_explorer import explore_worksheet
+from graphora_engine.exporter import export_graph_or_figure
+from graphora_engine.fitting import fit_curve
 from graphora_engine.image_ops import process_image
+from graphora_engine.matrix_ops import process_matrix
 from graphora_engine.regression_advanced import (
     compare_datasets,
     run_advanced_regression,
     run_bootstrap_or_monte_carlo,
 )
 from graphora_engine.report_export import export_scientific_report
+from graphora_engine.scripting import execute_automation_script
 from graphora_engine.signal_advanced import run_advanced_signal
+from graphora_engine.statistics_engine import run_statistical_test
 from graphora_engine.symbolic_math import run_symbolic_math
 from graphora_engine.units import convert_units
 from graphora_engine.validation import ValidationError
@@ -137,8 +143,62 @@ class AdvancedEnginesTests(unittest.TestCase):
         })
         self.assertIn("<svg", base64.b64decode(html_rep["base64"]).decode("utf-8"))
 
-        pdf_rep = export_scientific_report({"format": "pdf", "title": "PDF Rep", "markdown": "# Report\nLine 1"})
+        pdf_rep = export_scientific_report({"format": "pdf", "title": "PDF Rep", "markdown": "# Report\n" + ("Long scientific sentence word " * 8)})
         self.assertTrue(base64.b64decode(pdf_rep["base64"]).startswith(b"%PDF-"))
+
+    def test_exporter_all_chart_types_and_audit_bugfixes(self) -> None:
+        # 1. Extended chart types & dual right-Y axis export cleanly to valid SVG
+        chart_payloads = [
+            {"title": "ECDF", "chartType": "ecdf", "curves": [{"name": "Sample", "x": [1, 2, 3, 4], "y": [10, 20, 15, 30], "color": "#1d4ed8"}]},
+            {"title": "Density", "chartType": "density", "curves": [{"name": "Dist", "x": [1, 2, 3, 4, 5], "y": [1.1, 2.0, 2.3, 3.8, 4.9], "color": "#059669"}]},
+            {"title": "QQ", "chartType": "qq_plot", "curves": [{"name": "Norm", "x": [1, 2, 3, 4, 5], "y": [1.0, 2.1, 2.9, 4.0, 5.2], "color": "#7c3aed"}]},
+            {"title": "Stacked", "chartType": "stacked_bar", "curves": [{"name": "A", "x": [1, 2], "y": [3, 4], "color": "#1d4ed8"}, {"name": "B", "x": [1, 2], "y": [2, 5], "color": "#dc2626"}]},
+            {"title": "Box", "chartType": "box", "curves": [{"name": "G1", "x": [1, 2, 3, 4], "y": [5, 7, 8, 12], "color": "#1d4ed8"}]},
+            {"title": "Pie", "chartType": "pie", "curves": [{"name": "Shares", "x": ["Q1", "Q2", "Q3"], "y": [30, 50, 20]}]},
+            {"title": "Scatter3D", "chartType": "scatter3d", "curves": [{"name": "Pts", "x": [0, 1, 2], "y": [1, 2, 3], "z": [2, 4, 1], "color": "#1d4ed8"}]},
+            {"title": "Heatmap", "chartType": "heatmap", "matrix": {"data": [[1, 2], [3, 4]], "colormap": "viridis", "xMin": 0, "xMax": 1, "yMin": 0, "yMax": 1}},
+            {
+                "title": "Dual Y",
+                "chartType": "line",
+                "xAxis": {"title": "Time"},
+                "yAxis": {"id": "yL", "title": "Left"},
+                "yAxisRight": {"id": "yR", "title": "Right"},
+                "curves": [
+                    {"name": "C1", "x": [0, 1, 2], "y": [1, 2, 3], "color": "#1d4ed8"},
+                    {"name": "C2", "x": [0, 1, 2], "y": [100, 200, 300], "yAxisId": "yR", "color": "#dc2626"},
+                ],
+                "annotations": [{"type": "rect", "x": 0.2, "y": 1.2, "x2": 1.5, "y2": 2.5, "color": "#059669", "fillColor": "#059669"}],
+            },
+        ]
+        for g in chart_payloads:
+            svg = export_graph_or_figure({"format": "svg", "graph": g})
+            self.assertIn("<svg", base64.b64decode(svg["base64"]).decode("utf-8"))
+
+        # 2. Custom fitting parameters named S/I/gamma are not shadowed by SymPy built-ins
+        xv = np.linspace(0, 4, 30)
+        yv = 2.5 * np.exp(-0.7 * xv)
+        fit_custom = fit_curve({"model": "custom", "customEquation": "S * exp(-gamma * x)", "x": xv.tolist(), "y": yv.tolist()})
+        params = {p["name"]: p["value"] for p in fit_custom["parameters"]}
+        self.assertAlmostEqual(params["S"], 2.5, places=3)
+        self.assertAlmostEqual(params["gamma"], 0.7, places=3)
+
+        # 3. Unsorted X exponential decay fit converges accurately
+        rng = np.random.default_rng(3)
+        perm = rng.permutation(xv.size)
+        fit_unsorted = fit_curve({"model": "exponential_decay", "x": xv[perm].tolist(), "y": (1.0 + 3.0 * np.exp(-xv[perm] / 1.5)).tolist()})
+        self.assertGreater(fit_unsorted["metrics"]["rSquared"], 0.999)
+
+        # 4. Edge-case ValidationErrors in Matrix NaN, Wilcoxon identical pairs, Constant normality, Script getattr, Short filter
+        with self.assertRaises(ValidationError):
+            process_matrix({"operation": "smooth", "data": [[None, None], [None, None]]})
+        with self.assertRaises(ValidationError):
+            run_statistical_test({"testType": "wilcoxon", "groups": [[1, 2, 3], [1, 2, 3]]})
+        with self.assertRaises(ValidationError):
+            run_statistical_test({"testType": "normality", "groups": [[5, 5, 5, 5]]})
+        with self.assertRaises(ValidationError):
+            execute_automation_script({"confirmed": True, "code": "getattr(project, 'logs')"})
+        with self.assertRaises(ValidationError):
+            run_math_operation({"operation": "filter", "filterType": "lowpass", "cutoffHz": 5, "x": list(range(8)), "y": list(range(8))})
 
 
 if __name__ == "__main__":

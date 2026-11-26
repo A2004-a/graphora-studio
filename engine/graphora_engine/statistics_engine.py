@@ -246,6 +246,8 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
         if len(groups) < 2:
             raise ValidationError("Wilcoxon signed-rank test requires two paired columns.")
         a, b, _, _ = align_xy_pairs(groups[0], groups[1], min_points=2)
+        if np.all(a == b):
+            raise ValidationError("All paired differences are identically zero; Wilcoxon signed-rank test is undefined.")
         res = stats.wilcoxon(a, b)
         return {
             "testType": "wilcoxon",
@@ -284,6 +286,8 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
         arr, dropped = to_finite_float_array(groups[0], group_names[0])
         if arr.size < 3:
             raise ValidationError("Normality & distribution analysis requires at least 3 values.")
+        if np.ptp(arr) == 0:
+            raise ValidationError("Constant column has zero variance; normality and Q-Q distribution analysis requires non-constant data.")
         shapiro_stat, shapiro_p = stats.shapiro(arr[:5000])
         (osm, osr), (qq_slope, qq_intercept, qq_r) = stats.probplot(arr, dist="norm")
         bins = int(payload.get("bins") or min(max(int(math.sqrt(arr.size)), 8), 40))

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BookOpen, Download, FilePlus2, FolderOpen, X } from 'lucide-react';
 import type { GraphType, ThemeMode } from '../../types/project';
 import type { SampleProjectId } from '../../core/project/sampleProjects';
-import { createGraphTemplate, STYLE_PRESETS } from '../../core/project/projectManager';
+import { buildExportableGraph, createGraphTemplate, STYLE_PRESETS } from '../../core/project/projectManager';
 import { callEngine } from '../../services/engineClient';
 import { saveExportedBinary, DEFAULT_PREFERENCES } from '../../services/desktopStorage';
 import { useAppStore } from '../../store/useAppStore';
@@ -222,32 +222,7 @@ export const ExportGraphModal: React.FC<{ onClose: () => void }> = ({ onClose })
   const resolveGraphWithData = (gId: string) => {
     const g = project.graphs.find((x) => x.id === gId);
     if (!g) return null;
-    const xAxis = g.axes.find((a) => a.position === 'bottom') ?? g.axes[0];
-    const yAxis = g.axes.find((a) => a.position === 'left') ?? g.axes[1] ?? g.axes[0];
-    return {
-      title: g.title,
-      chartType: g.chartType,
-      style: g.style,
-      xAxis,
-      yAxis,
-      annotations: g.annotations,
-      curves: g.curves.map((c) => {
-        if (c.inlineX && c.inlineY) {
-          return { ...c, x: c.inlineX, y: c.inlineY };
-        }
-        const wb = project.workbooks.find((w) => w.id === c.workbookId);
-        const sh = wb?.sheets.find((s) => s.id === c.sheetId);
-        const xCol = sh?.columns.find((col) => col.id === c.xColId);
-        const yCol = sh?.columns.find((col) => col.id === c.yColId);
-        const yErrCol = c.yErrColId ? sh?.columns.find((col) => col.id === c.yErrColId) : undefined;
-        return {
-          ...c,
-          x: xCol?.values ?? [],
-          y: yCol?.values ?? [],
-          yError: yErrCol?.values,
-        };
-      }),
-    };
+    return buildExportableGraph(g, project);
   };
 
   const runExport = async () => {
@@ -277,7 +252,7 @@ export const ExportGraphModal: React.FC<{ onClose: () => void }> = ({ onClose })
         const resolved = resolveGraphWithData(graphId);
         if (!resolved) throw new Error('No graph selected.');
         payload.graph = resolved;
-        baseName = resolved.title || 'graph';
+        baseName = String(resolved.title || 'graph');
       }
 
       const res = await callEngine<{ format: string; byteSize: number; base64: string }>('/api/v1/export/graph', payload);

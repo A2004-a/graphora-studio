@@ -261,22 +261,88 @@ def main() -> None:
             page.get_by_text("Keyboard Shortcuts").wait_for(timeout=5000)
             page.get_by_role("button", name="Done", exact=True).click()
 
+            # 18. Verify Calculus & Butterworth Filter Modal
+            page.get_by_role("button", name="Analysis", exact=True).click()
+            page.get_by_role("button", name="Calculus & Filter").click()
+            page.locator(".modal-window select").nth(2).select_option("filter")
+            page.get_by_role("button", name="Compute & Append Derived Column").click()
+            page.get_by_text("Added derived column").wait_for(timeout=10000)
+            page.get_by_role("button", name="Close", exact=True).click()
+
+            # 19. Verify Template Save & Style Template Manager
+            page.get_by_role("button", name="Tools", exact=True).click()
+            page.get_by_role("button", name="Save Template Preset").click()
+            page.get_by_role("button", name="Templates & Presets").click()
+            page.get_by_text("Graph & Style Template Manager").wait_for(timeout=5000)
+            page.get_by_role("button", name="Apply", exact=True).first.click()
+
+            # 20. Verify Python Automation Script Runner
+            page.get_by_role("button", name="Tools", exact=True).click()
+            page.get_by_role("button", name="Python Automation Script").click()
+            page.locator(".doc-viewport input[type='checkbox']").check()
+            page.get_by_role("button", name="Run Script").click()
+            page.locator(".doc-viewport").get_by_text("Sheets:").wait_for(timeout=10000)
+
+            # 21. Verify Image Analysis Processing & Graph Plot Digitizer
+            import io
+            from PIL import Image as PilImage
+
+            img_buf = io.BytesIO()
+            PilImage.new("RGB", (200, 160), color=(240, 240, 240)).save(img_buf, format="PNG")
+            page.locator('input[type="file"][accept*="image/png"]').set_input_files(
+                {"name": "synthetic_curve.png", "mimeType": "image/png", "buffer": img_buf.getvalue()}
+            )
+            page.get_by_role("button", name="Grayscale").wait_for(timeout=10000)
+            page.get_by_role("button", name="Grayscale").click()
+            page.get_by_text("Mode / Type: L").wait_for(timeout=6000)
+            page.get_by_role("button", name="Rotate 90°").click()
+            page.get_by_text("160 × 200 px").wait_for(timeout=6000)
+            page.get_by_role("button", name="Plot Digitizer", exact=True).click()
+            img_box = page.locator(".doc-viewport canvas").first.bounding_box()
+            assert img_box is not None
+            w_px, h_px = img_box["width"], img_box["height"]
+            for fx, fy in [(0.15, 0.85), (0.85, 0.85), (0.15, 0.85), (0.15, 0.15), (0.35, 0.65), (0.70, 0.35)]:
+                page.mouse.click(img_box["x"] + w_px * fx, img_box["y"] + h_px * fy)
+            page.get_by_text("Pick Points (2)").wait_for(timeout=4000)
+            page.get_by_role("button", name="Extract to Workbook & Plot").click()
+            page.get_by_role("button", name="Auto-Fit").wait_for(timeout=6000)
+
+            # 22. Verify Publication Graph SVG Export
+            page.get_by_role("button", name="Export", exact=True).click()
+            page.get_by_role("button", name="Export Graph / Figure (SVG, PDF, PNG, TIFF)").click()
+            page.get_by_role("button", name="Export File").click()
+            page.wait_for_timeout(400)
+
             browser.close()
 
         assert not page_errors, f"Uncaught page errors: {page_errors}"
         assert not console_errors, f"Browser console errors: {console_errors}"
         print("E2E Playwright Suite PASSED cleanly (0 console errors, 0 page errors).")
     finally:
-        vite_proc.terminate()
-        kernel_proc.terminate()
-        try:
-            vite_proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            vite_proc.kill()
-        try:
-            kernel_proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            kernel_proc.kill()
+        for proc in (vite_proc, kernel_proc):
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                    continue
+                except subprocess.TimeoutExpired:
+                    pass
+                if os.name == "nt":
+                    try:
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=4,
+                            check=False,
+                        )
+                    except Exception:
+                        pass
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2)
+                except Exception:
+                    pass
         if "--cleanup" in sys.argv and ARTIFACT_DIR.exists():
             import shutil
             shutil.rmtree(ARTIFACT_DIR, ignore_errors=True)

@@ -6,6 +6,7 @@ import base64
 import html
 import io
 import re
+import textwrap
 from typing import Any
 
 import matplotlib
@@ -116,34 +117,39 @@ footer {{ margin-top: 40px; font-size: 12px; color: #64748b; border-top: 1px sol
             fig.text(0.08, 0.94, title, fontsize=16, fontweight="bold", color="#0f172a")
             y_pos = 0.89
             for line in markdown.splitlines():
-                if y_pos < 0.08:
-                    pdf.savefig(fig)
-                    plt.close(fig)
-                    fig = plt.figure(figsize=(8.5, 11.0))
-                    y_pos = 0.93
                 clean = line.lstrip("#").strip()
                 fs = 12 if line.startswith("#") else 10
                 fw = "bold" if line.startswith("#") else "normal"
-                fig.text(0.08, y_pos, clean[:105], fontsize=fs, fontweight=fw)
-                y_pos -= 0.024
+                wrapped_lines = textwrap.wrap(clean, width=88) if clean else [""]
+                for wline in wrapped_lines:
+                    if y_pos < 0.08:
+                        pdf.savefig(fig)
+                        plt.close(fig)
+                        fig = plt.figure(figsize=(8.5, 11.0))
+                        y_pos = 0.93
+                    fig.text(0.08, y_pos, wline, fontsize=fs, fontweight=fw)
+                    y_pos -= 0.024
 
-            for a in analyses[:10]:
-                if y_pos < 0.1:
-                    pdf.savefig(fig)
-                    plt.close(fig)
-                    fig = plt.figure(figsize=(8.5, 11.0))
-                    y_pos = 0.93
-                fig.text(0.08, y_pos, f"[{a.get('kind','')}] {a.get('name','')}: {a.get('summary','')}"[:105], fontsize=9.5)
-                y_pos -= 0.022
+            for a in analyses[:15]:
+                summary_line = f"[{a.get('kind','')}] {a.get('name','')}: {a.get('summary','')}"
+                for wline in textwrap.wrap(summary_line, width=92):
+                    if y_pos < 0.08:
+                        pdf.savefig(fig)
+                        plt.close(fig)
+                        fig = plt.figure(figsize=(8.5, 11.0))
+                        y_pos = 0.93
+                    fig.text(0.08, y_pos, wline, fontsize=9.5)
+                    y_pos -= 0.022
 
             pdf.savefig(fig)
             plt.close(fig)
 
             for g in graphs:
-                from .exporter import _render_graph_into_ax
+                from .exporter import _draw_graph_into_ax, get_subplot_projection
                 gfig = plt.figure(figsize=(8.0, 5.2))
-                ax = gfig.add_subplot(111)
-                _render_graph_into_ax(ax, g)
+                proj = get_subplot_projection(g)
+                ax = gfig.add_subplot(111, projection=proj) if proj else gfig.add_subplot(111)
+                _draw_graph_into_ax(gfig, ax, g)
                 gfig.tight_layout()
                 pdf.savefig(gfig)
                 plt.close(gfig)

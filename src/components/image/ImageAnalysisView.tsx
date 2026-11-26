@@ -145,7 +145,7 @@ export const ImageAnalysisView: React.FC<Props> = ({ imageDoc }) => {
   useEffect(() => {
     drawCanvas();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageDoc.rois, drawing, workspaceMode, calPts, pickedPts]);
+  }, [imageDoc.rois, imageDoc.width, imageDoc.height, drawing, workspaceMode, calPts, pickedPts]);
 
   const toImgCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -173,7 +173,10 @@ export const ImageAnalysisView: React.FC<Props> = ({ imageDoc }) => {
         inputSummary: `${imageDoc.name} (${imageDoc.width}x${imageDoc.height})`,
         parameters: { pixelsPerUnit: imageDoc.pixelsPerUnit, unitName: imageDoc.unitName },
         method: 'Pillow + Calibrated ROI Engine',
-        resultSummary: `Mean=${Number(res.mean).toPrecision(5)}`,
+        resultSummary:
+          res.mean !== undefined
+            ? `Mean=${Number(res.mean).toPrecision(5)}`
+            : `Line Length=${Number(res.lengthCalibrated ?? 0).toPrecision(4)} ${imageDoc.unitName}`,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

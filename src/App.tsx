@@ -87,6 +87,9 @@ const WorkbenchShell: React.FC = () => {
     preferences,
     openTabs,
     activeTabId,
+    activeWorkbook,
+    activeGraph,
+    activeMatrix,
     setActiveTab,
     closeTab,
     openDocument,
@@ -169,7 +172,7 @@ const WorkbenchShell: React.FC = () => {
   }, [preferences.shortcuts, redo, saveProject, undo]);
 
   const createQuickPlot = (chartType: GraphType, sheetIdOverride?: string, colIdsOverride?: string[]) => {
-    const wb = project.workbooks[0];
+    const wb = activeWorkbook ?? project.workbooks[0];
     const sh = wb?.sheets.find((s) => s.id === (sheetIdOverride ?? wb.activeSheetId)) ?? wb?.sheets[0];
     if (!wb || !sh || sh.columns.length < 1) {
       setModal({ type: 'plot', chartType });
@@ -230,7 +233,7 @@ const WorkbenchShell: React.FC = () => {
   };
 
   const handleExportWorkbookData = async (format: 'csv' | 'tsv' | 'xlsx' | 'json') => {
-    const wb = project.workbooks[0];
+    const wb = activeWorkbook ?? project.workbooks[0];
     if (!wb) {
       logConsole('warn', 'No workbook available to export.');
       return;
@@ -331,7 +334,7 @@ const WorkbenchShell: React.FC = () => {
       });
     },
     plotMatrix: (mode) => {
-      const mat = project.matrices[0];
+      const mat = activeMatrix ?? project.matrices[0];
       if (!mat) {
         logConsole('warn', 'Create or load a 2D matrix first.');
         return;
@@ -380,7 +383,7 @@ const WorkbenchShell: React.FC = () => {
       });
     },
     saveCurrentAsTemplate: () => {
-      const g = project.graphs[0];
+      const g = activeGraph ?? project.graphs[0];
       if (!g) {
         logConsole('warn', 'Open or create a graph before saving a style template.');
         return;

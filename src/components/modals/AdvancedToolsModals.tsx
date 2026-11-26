@@ -9,8 +9,8 @@ export const DataExplorerModal: React.FC<{
   onClose: () => void;
   onCreateSuggestedPlot: (chartType: GraphType) => void;
 }> = ({ onClose, onCreateSuggestedPlot }) => {
-  const { project, updateProject, logConsole } = useAppStore();
-  const [wbId, setWbId] = useState(project.workbooks[0]?.id ?? '');
+  const { project, activeWorkbook, updateProject, logConsole } = useAppStore();
+  const [wbId, setWbId] = useState(activeWorkbook?.id ?? project.workbooks[0]?.id ?? '');
   const wb = project.workbooks.find((w) => w.id === wbId) ?? project.workbooks[0];
   const [sheetId, setSheetId] = useState(wb?.activeSheetId ?? wb?.sheets[0]?.id ?? '');
   const sheet = wb?.sheets.find((s) => s.id === sheetId) ?? wb?.sheets[0];
@@ -287,7 +287,7 @@ export const DataExplorerModal: React.FC<{
 };
 
 export const CalculatorAndUnitsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { project, updateProject, logConsole } = useAppStore();
+  const { project, activeWorkbook, updateProject, logConsole } = useAppStore();
   const [tab, setTab] = useState<'calc' | 'units'>('calc');
   const [expr, setExpr] = useState('x^3 * exp(2*x)');
   const [op, setOp] = useState('diff');
@@ -303,7 +303,7 @@ export const CalculatorAndUnitsModal: React.FC<{ onClose: () => void }> = ({ onC
   const [toUnit, setToUnit] = useState('um');
   const [scalarVal, setScalarVal] = useState('1.5');
   const [scalarOut, setScalarOut] = useState<string>('');
-  const [wbId, setWbId] = useState(project.workbooks[0]?.id ?? '');
+  const [wbId, setWbId] = useState(activeWorkbook?.id ?? project.workbooks[0]?.id ?? '');
   const wb = project.workbooks.find((w) => w.id === wbId) ?? project.workbooks[0];
   const sheet = wb?.sheets.find((s) => s.id === wb.activeSheetId) ?? wb?.sheets[0];
   const [colId, setColId] = useState(sheet?.columns[0]?.id ?? '');
@@ -527,8 +527,8 @@ export const CalculatorAndUnitsModal: React.FC<{ onClose: () => void }> = ({ onC
 };
 
 export const AdvancedAnalyticsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { project, addAnalysisResult, appendHistory, logConsole } = useAppStore();
-  const wb = project.workbooks[0];
+  const { project, activeWorkbook, addAnalysisResult, appendHistory, logConsole } = useAppStore();
+  const wb = activeWorkbook ?? project.workbooks[0];
   const sheet = wb?.sheets.find((s) => s.id === wb.activeSheetId) ?? wb?.sheets[0];
 
   const [tab, setTab] = useState<'regression' | 'montecarlo'>('regression');
@@ -714,8 +714,8 @@ export const AdvancedAnalyticsModal: React.FC<{ onClose: () => void }> = ({ onCl
 };
 
 export const SignalAnalysisModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { project, addMatrix, addGraph, addAnalysisResult, updateProject, logConsole } = useAppStore();
-  const wb = project.workbooks[0];
+  const { project, activeWorkbook, addMatrix, addGraph, addAnalysisResult, updateProject, logConsole } = useAppStore();
+  const wb = activeWorkbook ?? project.workbooks[0];
   const sheet = wb?.sheets.find((s) => s.id === wb.activeSheetId) ?? wb?.sheets[0];
   const [xColId, setXColId] = useState(sheet?.columns[0]?.id ?? '');
   const [yColId, setYColId] = useState(sheet?.columns[1]?.id ?? sheet?.columns[0]?.id ?? '');
@@ -881,8 +881,8 @@ export const SignalAnalysisModal: React.FC<{ onClose: () => void }> = ({ onClose
 };
 
 export const BatchAnalysisModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { project, addAnalysisResult, appendHistory, logConsole } = useAppStore();
-  const wb = project.workbooks[0];
+  const { project, activeWorkbook, addAnalysisResult, appendHistory, logConsole } = useAppStore();
+  const wb = activeWorkbook ?? project.workbooks[0];
   const sheet = wb?.sheets.find((s) => s.id === wb.activeSheetId) ?? wb?.sheets[0];
   const [xColId, setXColId] = useState(sheet?.columns.find((c) => c.role === 'X')?.id ?? sheet?.columns[0]?.id ?? '');
   const [selectedYIds, setSelectedYIds] = useState<string[]>(() =>
@@ -1014,8 +1014,8 @@ export const BatchAnalysisModal: React.FC<{ onClose: () => void }> = ({ onClose 
 };
 
 export const TemplatesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { project, updateProject, logConsole } = useAppStore();
-  const [targetGraphId, setTargetGraphId] = useState(project.graphs[0]?.id ?? '');
+  const { project, activeGraph, updateProject, logConsole } = useAppStore();
+  const [targetGraphId, setTargetGraphId] = useState(activeGraph?.id ?? project.graphs[0]?.id ?? '');
 
   const applyTemplate = (tplId: string) => {
     const tpl = project.templates.find((t) => t.id === tplId);

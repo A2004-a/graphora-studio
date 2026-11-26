@@ -255,3 +255,59 @@ export function createGraphTemplate(
     updatedAt: now,
   };
 }
+
+/** Resolve a GraphDocument into a self-contained payload for Python SVG/PDF/Report export. */
+export function buildExportableGraph(g: GraphDocument, project: GraphoraProject): Record<string, unknown> {
+  const xAxis = g.axes.find((a) => a.position === 'bottom') ?? g.axes[0];
+  const yAxis = g.axes.find((a) => a.position === 'left') ?? g.axes[1] ?? g.axes[0];
+  const yAxisRight = g.axes.find((a) => a.position === 'right');
+  const linkedMatrix = g.matrixId ? project.matrices.find((m) => m.id === g.matrixId) : undefined;
+
+  return {
+    title: g.title,
+    chartType: g.chartType,
+    style: g.style,
+    view3d: g.view3d,
+    xAxis,
+    yAxis,
+    yAxisRight,
+    annotations: g.annotations,
+    matrix: linkedMatrix
+      ? {
+          data: linkedMatrix.data,
+          colormap: linkedMatrix.colormap,
+          xMin: linkedMatrix.xMin,
+          xMax: linkedMatrix.xMax,
+          yMin: linkedMatrix.yMin,
+          yMax: linkedMatrix.yMax,
+          xUnits: linkedMatrix.xUnits,
+          yUnits: linkedMatrix.yUnits,
+          zUnits: linkedMatrix.zUnits,
+        }
+      : undefined,
+    curves: g.curves.map((c) => {
+      if (c.inlineX && c.inlineY) {
+        return { ...c, x: c.inlineX, y: c.inlineY };
+      }
+      const wb = project.workbooks.find((w) => w.id === c.workbookId);
+      const sh = wb?.sheets.find((s) => s.id === c.sheetId);
+      const xCol = sh?.columns.find((col) => col.id === c.xColId);
+      const yCol = sh?.columns.find((col) => col.id === c.yColId);
+      const zCol = c.zColId ? sh?.columns.find((col) => col.id === c.zColId) : undefined;
+      const xErrCol = c.xErrColId ? sh?.columns.find((col) => col.id === c.xErrColId) : undefined;
+      const yErrCol = c.yErrColId ? sh?.columns.find((col) => col.id === c.yErrColId) : undefined;
+      const masked = new Set([...(xCol?.maskedRows ?? []), ...(yCol?.maskedRows ?? [])]);
+      const keep = (vals: unknown[] | undefined) =>
+        vals ? vals.filter((_, idx) => !masked.has(idx)) : [];
+
+      return {
+        ...c,
+        x: xCol ? keep(xCol.values) : [],
+        y: yCol ? keep(yCol.values) : [],
+        z: zCol ? keep(zCol.values) : undefined,
+        xError: xErrCol ? keep(xErrCol.values) : undefined,
+        yError: yErrCol ? keep(yErrCol.values) : undefined,
+      };
+    }),
+  };
+}

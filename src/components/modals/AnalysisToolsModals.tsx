@@ -5,8 +5,8 @@ import { callEngine } from '../../services/engineClient';
 import { useAppStore } from '../../store/useAppStore';
 
 function useSheetColumns() {
-  const { project } = useAppStore();
-  const wb = project.workbooks[0];
+  const { project, activeWorkbook } = useAppStore();
+  const wb = activeWorkbook ?? project.workbooks[0];
   const [wbId, setWbId] = useState(wb?.id ?? '');
   const curWb = project.workbooks.find((w) => w.id === wbId) ?? wb;
   const [sheetId, setSheetId] = useState(curWb?.activeSheetId ?? curWb?.sheets[0]?.id ?? '');
@@ -49,14 +49,14 @@ function useSheetColumns() {
 
 export const PeakAnalysisModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const ctx = useSheetColumns();
-  const { addAnalysisResult, appendHistory, updateProject, logConsole } = useAppStore();
+  const { activeGraph, addAnalysisResult, appendHistory, updateProject, logConsole } = useAppStore();
   const [baselineMethod, setBaselineMethod] = useState('linear');
   const [peakFitModel, setPeakFitModel] = useState('gaussian');
   const [minDistancePoints, setMinDistancePoints] = useState(3);
   const [result, setResult] = useState<{
     peakCount: number;
     totalIntegratedArea: number;
-    peaks: { center: number; height: number; fwhm: number; area: number }[];
+    peaks: { center: number; height: number; rawHeight?: number; fwhm: number; area: number }[];
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -86,7 +86,10 @@ export const PeakAnalysisModal: React.FC<{ onClose: () => void }> = ({ onClose }
       summary: `${result.peakCount} peaks detected | Total Area = ${result.totalIntegratedArea.toPrecision(5)}`,
       payload: result as unknown as Record<string, unknown>,
     });
-    const targetGraph = ctx.project.graphs[0];
+    const targetGraph =
+      ctx.project.graphs.find((g) => g.curves.some((c) => c.workbookId === ctx.wb?.id && c.sheetId === ctx.sheet?.id && c.yColId === ctx.yCol?.id)) ??
+      activeGraph ??
+      ctx.project.graphs[0];
     if (targetGraph) {
       updateProject((p) => ({
         ...p,
@@ -100,7 +103,7 @@ export const PeakAnalysisModal: React.FC<{ onClose: () => void }> = ({ onClose }
                     id: `pk-ann-${Date.now()}-${idx}`,
                     type: 'text' as const,
                     x: pk.center,
-                    y: pk.height,
+                    y: pk.rawHeight ?? pk.height,
                     text: `P${idx + 1}: ${pk.center.toPrecision(4)}`,
                     color: '#dc2626',
                     fontSize: 11,
@@ -349,7 +352,7 @@ export const FFTModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           {error && <div className="alert alert-error" style={{ marginTop: 10 }}>{error}</div>}
           {result && (
             <div className="alert alert-info mono" style={{ marginTop: 10 }}>
-              Sampling fs = {result.samplingFrequency.toPrecision(5)} Hz | Δf = {result.frequencyResolution.toPrecision(4)} Hz | Dominant Peak = {result.dominantFrequency.toPrecision(6)} Hz (Amp = {result.dominantAmplitude.toPrecision(5)})
+              Sampling fs = {result.samplingFrequency?.toPrecision(5) ?? '—'} Hz | Δf = {result.frequencyResolution?.toPrecision(4) ?? '—'} Hz | Dominant Peak = {result.dominantFrequency?.toPrecision(6) ?? '—'} Hz (Amp = {result.dominantAmplitude?.toPrecision(5) ?? '—'})
             </div>
           )}
         </div>
@@ -368,6 +371,12 @@ export const MathTransformModal: React.FC<{ onClose: () => void }> = ({ onClose 
   const [operation, setOperation] = useState('smooth');
   const [mode, setMode] = useState('minmax');
   const [method, setMethod] = useState('savgol');
+  const [interpMethod, setInterpMethod] = useState('cubic');
+  const [numPoints, setNumPoints] = useState(100);
+  const [filterType, setFilterType] = useState<'lowpass' | 'highpass' | 'bandpass' | 'bandstop'>('lowpass');
+  const [cutoffHz, setCutoffHz] = useState(50);
+  const [lowCutoffHz, setLowCutoffHz] = useState(20);
+  const [highCutoffHz, setHighCutoffHz] = useState(80);
   const [windowLength, setWindowLength] = useState(7);
   const [order, setOrder] = useState(1);
   const [summaryMsg, setSummaryMsg] = useState<string | null>(null);
@@ -385,7 +394,12 @@ export const MathTransformModal: React.FC<{ onClose: () => void }> = ({ onClose 
       }>('/api/v1/math', {
         operation,
         mode,
-        method,
+        method: operation === 'interpolate' ? interpMethod : method,
+        numPoints,
+        filterType,
+        cutoffHz,
+        lowCutoffHz,
+        highCutoffHz,
         windowLength,
         order,
         x: ctx.xCol.values,
@@ -404,31 +418,39 @@ export const MathTransformModal: React.FC<{ onClose: () => void }> = ({ onClose 
                     ? s
                     : (() => {
                         const nextRowCount = Math.max(s.rowCount, res.y.length);
-                        const paddedCols = s.columns.map((c) =>
-                          c.values.length < nextRowCount
-                            ? { ...c, values: [...c.values, ...Array(nextRowCount - c.values.length).fill(null)] }
-                            : c,
-                        );
-                        const paddedDerived =
-                          res.y.length < nextRowCount
-                            ? [...res.y, ...Array(nextRowCount - res.y.length).fill(null)]
-                            : res.y;
+                        const padArr = (arr: (string | number | boolean | null)[]) =>
+                          arr.length < nextRowCount ? [...arr, ...Array(nextRowCount - arr.length).fill(null)] : arr;
+                        const paddedCols = s.columns.map((c) => ({ ...c, values: padArr(c.values) }));
+                        const addedCols = [
+                          ...(operation === 'interpolate' && res.x.length !== s.rowCount
+                            ? [
+                                {
+                                  id: `col-${crypto.randomUUID().slice(0, 8)}`,
+                                  name: `${ctx.xCol!.name}_resampled`,
+                                  description: 'Uniform/resampled X axis',
+                                  units: ctx.xCol!.units,
+                                  role: 'X' as const,
+                                  dataType: 'float' as const,
+                                  width: 130,
+                                  values: padArr(res.x),
+                                },
+                              ]
+                            : []),
+                          {
+                            id: `col-${crypto.randomUUID().slice(0, 8)}`,
+                            name: derivedName,
+                            description: `Derived via ${operation} from ${ctx.yCol!.name}`,
+                            units: ctx.yCol!.units,
+                            role: 'Y' as const,
+                            dataType: 'float' as const,
+                            width: 135,
+                            values: padArr(res.y),
+                          },
+                        ];
                         return {
                           ...s,
                           rowCount: nextRowCount,
-                          columns: [
-                            ...paddedCols,
-                            {
-                              id: `col-${crypto.randomUUID().slice(0, 8)}`,
-                              name: derivedName,
-                              description: `Derived via ${operation} from ${ctx.yCol!.name}`,
-                              units: ctx.yCol!.units,
-                              role: 'Y',
-                              dataType: 'float',
-                              width: 135,
-                              values: paddedDerived,
-                            },
-                          ],
+                          columns: [...paddedCols, ...addedCols],
                         };
                       })(),
                 ),
@@ -440,7 +462,7 @@ export const MathTransformModal: React.FC<{ onClose: () => void }> = ({ onClose 
       appendHistory({
         operation: `Math: ${operation}`,
         inputSummary: `${ctx.yCol.name} vs ${ctx.xCol.name}`,
-        parameters: { operation, mode, method, windowLength, order },
+        parameters: { operation, mode, method: operation === 'interpolate' ? interpMethod : method, windowLength, order },
         method: 'NumPy / SciPy Numerical Engine',
         resultSummary: extra || `Created column ${derivedName}`,
       });
@@ -512,10 +534,58 @@ export const MathTransformModal: React.FC<{ onClose: () => void }> = ({ onClose 
                 </select>
               </div>
             )}
-            <div>
-              <label className="prop-label">Window Length</label>
-              <input className="input mono" type="number" min={3} value={windowLength} onChange={(e) => setWindowLength(Number(e.target.value) || 7)} />
-            </div>
+            {operation === 'interpolate' && (
+              <>
+                <div>
+                  <label className="prop-label">Interpolation Method</label>
+                  <select className="select" value={interpMethod} onChange={(e) => setInterpMethod(e.target.value)}>
+                    <option value="cubic">Cubic Spline</option>
+                    <option value="pchip">PCHIP Monotone</option>
+                    <option value="linear">Linear</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="prop-label">Resampled Points</label>
+                  <input className="input mono" type="number" min={10} value={numPoints} onChange={(e) => setNumPoints(Math.max(10, Number(e.target.value) || 100))} />
+                </div>
+              </>
+            )}
+            {operation === 'filter' && (
+              <>
+                <div>
+                  <label className="prop-label">Filter Type</label>
+                  <select className="select" value={filterType} onChange={(e) => setFilterType(e.target.value as typeof filterType)}>
+                    <option value="lowpass">Low-Pass</option>
+                    <option value="highpass">High-Pass</option>
+                    <option value="bandpass">Band-Pass</option>
+                    <option value="bandstop">Band-Stop / Notch</option>
+                  </select>
+                </div>
+                {filterType === 'lowpass' || filterType === 'highpass' ? (
+                  <div>
+                    <label className="prop-label">Cutoff Frequency (Hz)</label>
+                    <input className="input mono" type="number" step="any" min={0.001} value={cutoffHz} onChange={(e) => setCutoffHz(Number(e.target.value) || 10)} />
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <div>
+                      <label className="prop-label">Low (Hz)</label>
+                      <input className="input mono" type="number" step="any" value={lowCutoffHz} onChange={(e) => setLowCutoffHz(Number(e.target.value) || 5)} />
+                    </div>
+                    <div>
+                      <label className="prop-label">High (Hz)</label>
+                      <input className="input mono" type="number" step="any" value={highCutoffHz} onChange={(e) => setHighCutoffHz(Number(e.target.value) || 50)} />
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+            {(operation === 'smooth' || operation === 'derivative') && (
+              <div>
+                <label className="prop-label">Window Length</label>
+                <input className="input mono" type="number" min={3} value={windowLength} onChange={(e) => setWindowLength(Number(e.target.value) || 7)} />
+              </div>
+            )}
           </div>
           {error && <div className="alert alert-error">{error}</div>}
           {summaryMsg && <div className="alert alert-info">{summaryMsg}</div>}
@@ -571,7 +641,7 @@ export const StatisticsModal: React.FC<{ initialTest: string; onClose: () => voi
         inputSummary: cols.map((c) => c.name).join(', '),
         parameters: { testType, mu0 },
         method: 'SciPy Stats Engine',
-        resultSummary: res.pValue !== undefined ? `p=${Number(res.pValue).toExponential(3)}` : 'Descriptive summaries',
+        resultSummary: res.pValue !== undefined && res.pValue !== null ? `p=${Number(res.pValue).toExponential(3)}` : 'Descriptive summaries',
         outputTargetId: doc.id,
       });
       logConsole('success', `Statistical analysis '${testType}' completed.`);

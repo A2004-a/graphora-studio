@@ -178,7 +178,20 @@ def propagate_uncertainty(payload: dict[str, Any]) -> dict[str, Any]:
     }
     sym_map = {name: sp.Symbol(name, real=True) for name in variables}
     local.update(sym_map)
-    expr = parse_expr(expr_txt, local_dict=local, transformations=standard_transformations + (convert_xor,))
+    safe_globals = {
+        "__builtins__": {},
+        "Integer": sp.Integer,
+        "Float": sp.Float,
+        "Rational": sp.Rational,
+        "Symbol": sp.Symbol,
+        "Function": sp.Function,
+    }
+    expr = parse_expr(
+        expr_txt,
+        local_dict=local,
+        global_dict=safe_globals,
+        transformations=standard_transformations + (convert_xor,),
+    )
     subs = {sym_map[k]: float(v["value"]) for k, v in variables.items()}
 
     nominal = float(expr.evalf(subs=subs))

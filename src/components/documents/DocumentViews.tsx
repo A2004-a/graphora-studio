@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, Play, Plus } from 'lucide-react';
 import type { AnalysisResultDocument, ReportDocument, ScriptDocument } from '../../types/project';
+import { buildExportableGraph } from '../../core/project/projectManager';
 import { callEngine } from '../../services/engineClient';
 import { saveExportedBinary } from '../../services/desktopStorage';
 import { useAppStore } from '../../store/useAppStore';
@@ -148,23 +149,7 @@ export const ReportView: React.FC<{ report: ReportDocument }> = ({ report }) => 
   const exportReport = async (format: 'html' | 'pdf') => {
     setExporting(true);
     try {
-      const resolvedGraphs = project.graphs.map((g) => ({
-        title: g.title,
-        chartType: g.chartType,
-        style: g.style,
-        xAxis: g.axes.find((a) => a.position === 'bottom') ?? g.axes[0],
-        yAxis: g.axes.find((a) => a.position === 'left') ?? g.axes[1] ?? g.axes[0],
-        curves: g.curves.map((c) => {
-          if (c.inlineX && c.inlineY) return { ...c, x: c.inlineX, y: c.inlineY };
-          const wb = project.workbooks.find((w) => w.id === c.workbookId);
-          const sh = wb?.sheets.find((s) => s.id === c.sheetId);
-          return {
-            ...c,
-            x: sh?.columns.find((col) => col.id === c.xColId)?.values ?? [],
-            y: sh?.columns.find((col) => col.id === c.yColId)?.values ?? [],
-          };
-        }),
-      }));
+      const resolvedGraphs = project.graphs.map((g) => buildExportableGraph(g, project));
       const res = await callEngine<{ format: string; byteSize: number; base64: string }>('/api/v1/export/report', {
         format,
         title: report.name,

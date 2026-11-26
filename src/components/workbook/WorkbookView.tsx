@@ -253,15 +253,21 @@ export const WorkbookView: React.FC<Props> = ({
         }
         const updated = nextCols.map((col, ci) => {
           const vals = [...col.values];
+          const nextFormulas = { ...(col.formulas ?? {}) };
           while (vals.length < neededRows) vals.push(null);
           const relC = ci - selStart.col;
           if (relC >= 0 && relC < rows[0].length) {
             for (let rr = 0; rr < rows.length; rr += 1) {
               const raw = rows[rr][relC];
               vals[selStart.row + rr] = raw ?? null;
+              delete nextFormulas[selStart.row + rr];
             }
           }
-          return { ...col, values: vals };
+          return {
+            ...col,
+            values: vals,
+            formulas: Object.keys(nextFormulas).length ? nextFormulas : undefined,
+          };
         });
         return { ...s, rowCount: neededRows, columns: updated };
       });
@@ -331,7 +337,23 @@ export const WorkbookView: React.FC<Props> = ({
       return;
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
-      commitCellValue(selStart.row, selStart.col, '');
+      mutateSheet((s) => ({
+        ...s,
+        columns: s.columns.map((c, ci) => {
+          if (ci < selectionBounds.c0 || ci > selectionBounds.c1) return c;
+          const nextVals = [...c.values];
+          const nextFormulas = { ...(c.formulas ?? {}) };
+          for (let r = selectionBounds.r0; r <= selectionBounds.r1; r += 1) {
+            nextVals[r] = null;
+            delete nextFormulas[r];
+          }
+          return {
+            ...c,
+            values: nextVals,
+            formulas: Object.keys(nextFormulas).length ? nextFormulas : undefined,
+          };
+        }),
+      }));
       return;
     } else {
       return;

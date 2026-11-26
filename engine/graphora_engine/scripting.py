@@ -68,7 +68,24 @@ class ProjectScriptAPI:
         return descriptive_stats(values, name=name)
 
 
-_BLOCKED_AST_NAMES = {"open", "eval", "exec", "compile", "__import__", "input", "breakpoint"}
+_BLOCKED_AST_NAMES = {
+    "open",
+    "eval",
+    "exec",
+    "compile",
+    "__import__",
+    "input",
+    "breakpoint",
+    "getattr",
+    "setattr",
+    "delattr",
+    "globals",
+    "locals",
+    "vars",
+    "dir",
+    "type",
+    "object",
+}
 
 
 def execute_automation_script(payload: dict[str, Any]) -> dict[str, Any]:
