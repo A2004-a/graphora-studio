@@ -86,11 +86,23 @@ jobs:
         shell: bash
         run: |
           mkdir -p release-artifacts
-          find src-tauri/target/release/bundle -maxdepth 3 -type f \( \
-            -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" \
-          \) -exec cp {} release-artifacts/ \;
+          copy_first() {
+            local pattern="$1"
+            local dest="$2"
+            local match
+            match=$(find src-tauri/target/release/bundle -maxdepth 4 -type f -name "$pattern" | head -n 1 || true)
+            if [ -n "$match" ]; then
+              cp "$match" "release-artifacts/$dest"
+            fi
+          }
+          copy_first "*-setup.exe" "Graphora-Studio-windows-x64-setup.exe"
+          copy_first "*.msi" "Graphora-Studio-windows-x64.msi"
+          copy_first "*.dmg" "Graphora-Studio-macos-arm64.dmg"
+          copy_first "*.AppImage" "Graphora-Studio-linux-x64.AppImage"
+          copy_first "*.deb" "Graphora-Studio-linux-amd64.deb"
+          copy_first "*.rpm" "Graphora-Studio-linux-x86_64.rpm"
           if [ -d "src-tauri/target/release/bundle/macos/GRAPHORA STUDIO.app" ]; then
-            tar -czf release-artifacts/GRAPHORA-STUDIO-macos-arm64.app.tar.gz -C src-tauri/target/release/bundle/macos "GRAPHORA STUDIO.app"
+            tar -czf "release-artifacts/Graphora-Studio-macos-arm64.app.tar.gz" -C src-tauri/target/release/bundle/macos "GRAPHORA STUDIO.app"
           fi
           ls -lh release-artifacts
 
@@ -111,8 +123,14 @@ jobs:
         with:
           path: artifacts
 
+      - name: Flatten release assets
+        run: |
+          mkdir -p release-files
+          find artifacts -type f -exec cp {} release-files/ \;
+          ls -lh release-files
+
       - name: Create GitHub Release with installers
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/**/*
+          files: release-files/*
           generate_release_notes: true

@@ -6,6 +6,24 @@ GRAPHORA STUDIO is an independent desktop scientific workbench combining interac
 
 ---
 
+## Downloads
+
+Standalone desktop applications (with the Python/SciPy/SymPy/Matplotlib Scientific Kernel bundled — no separate Python installation required) are available on [GitHub Releases](https://github.com/A2004-a/graphora-studio/releases/latest) and built via [GitHub Actions](https://github.com/A2004-a/graphora-studio/actions/workflows/build-apps.yml):
+
+| Platform | Architecture | Package / Format | Download Link |
+|---|---|---|---|
+| **Windows** | `x64` (`Windows 10/11`) | NSIS Setup Installer (`.exe`) | [Graphora-Studio-windows-x64-setup.exe](https://github.com/A2004-a/graphora-studio/releases/latest/download/Graphora-Studio-windows-x64-setup.exe) |
+| **Windows** | `x64` (`Windows 10/11`) | Windows Installer (`.msi`) | [Graphora-Studio-windows-x64.msi](https://github.com/A2004-a/graphora-studio/releases/latest/download/Graphora-Studio-windows-x64.msi) |
+| **macOS** | `arm64` (`Apple Silicon`) | Disk Image (`.dmg`) | [Graphora-Studio-macos-arm64.dmg](https://github.com/A2004-a/graphora-studio/releases/latest/download/Graphora-Studio-macos-arm64.dmg) |
+| **macOS** | `arm64` (`Apple Silicon`) | App Bundle Archive (`.app.tar.gz`) | [Graphora-Studio-macos-arm64.app.tar.gz](https://github.com/A2004-a/graphora-studio/releases/latest/download/Graphora-Studio-macos-arm64.app.tar.gz) |
+| **Linux** | `x64` (`Portable`) | AppImage (`.AppImage`) | [Graphora-Studio-linux-x64.AppImage](https://github.com/A2004-a/graphora-studio/releases/latest/download/Graphora-Studio-linux-x64.AppImage) |
+| **Linux** | `amd64` (`Debian / Ubuntu`) | Debian Package (`.deb`) | [Graphora-Studio-linux-amd64.deb](https://github.com/A2004-a/graphora-studio/releases/latest/download/Graphora-Studio-linux-amd64.deb) |
+| **Linux** | `x86_64` (`Fedora / RHEL`) | RPM Package (`.rpm`) | [Graphora-Studio-linux-x86_64.rpm](https://github.com/A2004-a/graphora-studio/releases/latest/download/Graphora-Studio-linux-x86_64.rpm) |
+
+> **Releases & CI Builds:** View release notes on the [Releases Page](https://github.com/A2004-a/graphora-studio/releases/latest) or download latest branch artifacts from [Build Desktop Applications](https://github.com/A2004-a/graphora-studio/actions/workflows/build-apps.yml).
+
+---
+
 ## Key Capabilities
 
 - **Scientific Workbooks & Data Cleaning:** Spreadsheet grid with column roles (`X`, `Y`, `Z`, `Y Error`, `X Error`, `Label`), formula evaluation (`POWER`, `CEILING`, column formulas), find/replace, missing-value imputation, deduplication, safe domain transforms, binning, outlier detection, and multi-format import (`CSV`, `TSV`, `TXT`, `JSON`, `XLSX`, Clipboard).
