@@ -375,6 +375,11 @@ export const WorkbookView: React.FC<Props> = ({
         }),
       }));
       return;
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setEditDraft(e.key);
+      setEditingCell(selStart);
+      return;
     } else {
       return;
     }
@@ -899,14 +904,20 @@ export const WorkbookView: React.FC<Props> = ({
                               if (e.key === 'Enter') {
                                 commitCellValue(rowIdx, cIdx, editDraft);
                                 setEditingCell(null);
-                                setSelStart({
-                                  row: Math.min(sheet.rowCount - 1, rowIdx + 1),
-                                  col: cIdx,
-                                });
-                                setSelEnd({
-                                  row: Math.min(sheet.rowCount - 1, rowIdx + 1),
-                                  col: cIdx,
-                                });
+                                const nextRow = Math.min(sheet.rowCount - 1, rowIdx + 1);
+                                setSelStart({ row: nextRow, col: cIdx });
+                                setSelEnd({ row: nextRow, col: cIdx });
+                                gridBodyRef.current?.focus();
+                              } else if (e.key === 'Tab') {
+                                e.preventDefault();
+                                commitCellValue(rowIdx, cIdx, editDraft);
+                                setEditingCell(null);
+                                const nextCol = e.shiftKey
+                                  ? Math.max(0, cIdx - 1)
+                                  : Math.min(sheet.columns.length - 1, cIdx + 1);
+                                setSelStart({ row: rowIdx, col: nextCol });
+                                setSelEnd({ row: rowIdx, col: nextCol });
+                                gridBodyRef.current?.focus();
                               } else if (e.key === 'Escape') {
                                 setEditingCell(null);
                               }

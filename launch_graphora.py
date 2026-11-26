@@ -94,28 +94,31 @@ def main() -> int:
         print("Launcher check OK:", ROOT)
         return 0
 
-    if TAURI_RELEASE_EXE.exists():
-        print(f"Launching release desktop binary: {TAURI_RELEASE_EXE}")
+    self_test = "--self-test" in sys.argv
+    if TAURI_RELEASE_EXE.exists() and not self_test:
+        print(f"Launching release desktop binary: {TAURI_RELEASE_EXE}", flush=True)
         return subprocess.call([str(TAURI_RELEASE_EXE)], cwd=str(ROOT))
 
-    self_test = "--self-test" in sys.argv
     kernel_port = _find_free_port() if self_test else 8765
     vite_port = _find_free_port() if self_test else 1420
 
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "engine")
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["GRAPHORA_API_PORT"] = str(kernel_port)
+    env["GRAPHORA_EXTERNAL_KERNEL_PORT"] = str(kernel_port)
+    env["GRAPHORA_PYTHON"] = sys.executable
 
     kernel: subprocess.Popen | None = None
     vite: subprocess.Popen | None = None
 
     try:
         if not self_test and _http_ok(f"http://127.0.0.1:{kernel_port}/api/v1/health"):
-            print(f"Reusing running GRAPHORA STUDIO Scientific Kernel (port {kernel_port}).")
+            print(f"Reusing running GRAPHORA STUDIO Scientific Kernel (port {kernel_port}).", flush=True)
         else:
-            print(f"Starting GRAPHORA STUDIO Scientific Kernel (port {kernel_port})...")
+            print(f"Starting GRAPHORA STUDIO Scientific Kernel (port {kernel_port})...", flush=True)
             kernel = subprocess.Popen(
-                [sys.executable, str(ENGINE_ENTRY), "--port", str(kernel_port)],
+                [sys.executable, "-B", str(ENGINE_ENTRY), "--port", str(kernel_port)],
                 cwd=str(ROOT),
                 env=env,
             )
@@ -123,7 +126,7 @@ def main() -> int:
                 return 1
 
         if not self_test and _http_ok(f"http://127.0.0.1:{vite_port}/"):
-            print(f"Reusing running GRAPHORA STUDIO Vite Frontend (port {vite_port}).")
+            print(f"Reusing running GRAPHORA STUDIO Vite Frontend (port {vite_port}).", flush=True)
         elif not self_test and _is_port_listening("::1", vite_port) and not _is_port_listening("127.0.0.1", vite_port):
             print(
                 f"Error: Port {vite_port} is occupied on IPv6 [::1] by a stale Vite instance. "
@@ -132,7 +135,7 @@ def main() -> int:
             )
             return 1
         else:
-            print(f"Starting GRAPHORA STUDIO Vite Frontend (http://127.0.0.1:{vite_port})...")
+            print(f"Starting GRAPHORA STUDIO Vite Frontend (http://127.0.0.1:{vite_port})...", flush=True)
             vite_bin = ROOT / "node_modules" / "vite" / "bin" / "vite.js"
             node_exe = shutil.which("node")
             if vite_bin.exists() and node_exe:
@@ -145,13 +148,21 @@ def main() -> int:
             if not wait_for_service(f"http://127.0.0.1:{vite_port}/", vite, "Vite dev server", 45.0):
                 return 1
 
-        if TAURI_DEBUG_EXE.exists() and not self_test:
-            print(f"Launching GRAPHORA STUDIO Desktop Window: {TAURI_DEBUG_EXE}")
-            return subprocess.call([str(TAURI_DEBUG_EXE)], cwd=str(ROOT))
+        if TAURI_DEBUG_EXE.exists() and not self_test and "--web" not in sys.argv:
+            print(f"Launching GRAPHORA STUDIO Desktop Window: {TAURI_DEBUG_EXE}", flush=True)
+            print(
+                f"GRAPHORA STUDIO active (Kernel :{kernel_port}, UI :{vite_port}). Close the desktop window or press Ctrl+C to stop.",
+                flush=True,
+            )
+            return subprocess.call([str(TAURI_DEBUG_EXE)], cwd=str(ROOT), env=env)
 
         if self_test:
-            if not _http_ok(f"http://127.0.0.1:{vite_port}/api/v1/health"):
-                print(f"Error: Vite /api proxy to kernel port {kernel_port} failed.", file=sys.stderr)
+            if not wait_for_service(
+                f"http://127.0.0.1:{vite_port}/api/v1/health",
+                vite,
+                f"Vite /api proxy to kernel port {kernel_port}",
+                15.0,
+            ):
                 return 1
             print(f"Launcher self-test OK: Kernel :{kernel_port} + Vite :{vite_port} + /api proxy verified.")
             return 0

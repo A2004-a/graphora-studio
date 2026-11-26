@@ -416,6 +416,60 @@ class AdvancedEnginesTests(unittest.TestCase):
         })
         self.assertIn("<svg", base64.b64decode(fig_svg["base64"]).decode("utf-8"))
 
+    def test_exporter_skips_null_rows_and_synthesizes_index_x(self):
+        res_sparse = export_graph_or_figure({
+            "format": "svg",
+            "widthInches": 5.0,
+            "heightInches": 3.5,
+            "graph": {
+                "title": "Sparse Pairs",
+                "chartType": "line_symbol",
+                "xAxis": {"title": "X", "scale": "linear", "autoRange": True},
+                "yAxis": {"title": "Y", "scale": "linear", "autoRange": True},
+                "curves": [
+                    {
+                        "name": "Series 1",
+                        "x": [1, 2, 3, 5, None, None, ""],
+                        "y": [2, 4, 4, 6, None, 0, None],
+                        "color": "#1d4ed8",
+                        "symbol": "circle",
+                    },
+                    {
+                        "name": "Index Only",
+                        "x": [],
+                        "y": [10, 20, None, 30],
+                        "color": "#059669",
+                    },
+                ],
+            },
+        })
+        svg_txt = base64.b64decode(res_sparse["base64"]).decode("utf-8")
+        self.assertIn("<svg", svg_txt)
+        self.assertIn("Sparse Pairs", svg_txt)
+
+        res_3d = export_graph_or_figure({
+            "format": "svg",
+            "widthInches": 5.0,
+            "heightInches": 4.0,
+            "graph": {
+                "title": "Scatter 3D",
+                "chartType": "scatter3d",
+                "xAxis": {"title": "X"},
+                "yAxis": {"title": "Y"},
+                "curves": [
+                    {
+                        "name": "3D Points",
+                        "x": [1, 2, 3],
+                        "y": [2, 3, 4],
+                        "z": [5, 6, 7],
+                        "color": "#1d4ed8",
+                        "symbolSize": 5,
+                    }
+                ],
+            },
+        })
+        self.assertIn("<svg", base64.b64decode(res_3d["base64"]).decode("utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

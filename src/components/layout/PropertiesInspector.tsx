@@ -281,6 +281,41 @@ export const PropertiesInspector: React.FC = () => {
               graphs: p.graphs.map((g) => (g.id === graph.id ? fn(g) : g)),
             }));
 
+          const swapXYColumnsOnGraph = (g: GraphDocument, targetCurveId?: string): GraphDocument => {
+            const refCurve = targetCurveId
+              ? g.curves.find((c) => c.id === targetCurveId)
+              : g.curves.find((c) => !(c.inlineX && c.inlineY) && c.workbookId && c.sheetId);
+            const wb = refCurve ? project.workbooks.find((w) => w.id === refCurve.workbookId) : undefined;
+            const sh = wb?.sheets.find((s) => s.id === refCurve?.sheetId);
+            const oldX = sh?.columns.find((col) => col.id === refCurve?.xColId);
+            const oldY = sh?.columns.find((col) => col.id === refCurve?.yColId);
+            return {
+              ...g,
+              axes: g.axes.map((ax) => {
+                if (ax.position === 'bottom' && oldY) {
+                  return { ...ax, title: oldY.name, units: oldY.units, autoRange: true, min: null, max: null };
+                }
+                if (ax.position === 'left' && oldX) {
+                  return { ...ax, title: oldX.name, units: oldX.units, autoRange: true, min: null, max: null };
+                }
+                return ax;
+              }),
+              curves: g.curves.map((c) => {
+                if (targetCurveId && c.id !== targetCurveId) return c;
+                if ((c.inlineX && c.inlineY) || !c.xColId || !c.yColId) return c;
+                const cWb = project.workbooks.find((w) => w.id === c.workbookId);
+                const cSh = cWb?.sheets.find((s) => s.id === c.sheetId);
+                const cOldX = cSh?.columns.find((col) => col.id === c.xColId);
+                return {
+                  ...c,
+                  xColId: c.yColId,
+                  yColId: c.xColId,
+                  name: cOldX?.name || c.name,
+                };
+              }),
+            };
+          };
+
           const activeAxis =
             selectedObject.kind === 'axis'
               ? graph.axes.find((a) => a.id === selectedObject.axisId) ?? graph.axes[0]
@@ -464,6 +499,16 @@ export const PropertiesInspector: React.FC = () => {
                           onChange={(e) => patchGraph((g) => ({ ...g, style: { ...g.style, fontSize: Number(e.target.value) || 11 } }))}
                         />
                       </div>
+                      {graph.curves.some((c) => !(c.inlineX && c.inlineY) && c.workbookId && c.sheetId) && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ width: '100%', marginTop: 4 }}
+                          onClick={() => patchGraph((g) => swapXYColumnsOnGraph(g))}
+                        >
+                          Swap X / Y Data Columns
+                        </button>
+                      )}
                     </div>
 
                     <div className="prop-group">
@@ -962,6 +1007,78 @@ export const PropertiesInspector: React.FC = () => {
                         }
                       />
                     </div>
+                    {curveSheet && !(activeCurve.inlineX && activeCurve.inlineY) && (
+                      <div className="prop-row" style={{ marginBottom: 6 }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                          <div>
+                            <label className="prop-label">X Data Column</label>
+                            <select
+                              aria-label="Curve X Column"
+                              className="select"
+                              value={activeCurve.xColId}
+                              onChange={(e) => {
+                                const nextXId = e.target.value;
+                                const nextXCol = curveSheet.columns.find((col) => col.id === nextXId);
+                                patchGraph((g) => ({
+                                  ...g,
+                                  axes: g.axes.map((ax) =>
+                                    ax.position === 'bottom' && nextXCol
+                                      ? { ...ax, title: nextXCol.name, units: nextXCol.units }
+                                      : ax,
+                                  ),
+                                  curves: g.curves.map((c) => (c.id === activeCurve.id ? { ...c, xColId: nextXId } : c)),
+                                }));
+                              }}
+                            >
+                              {curveSheet.columns.map((col) => (
+                                <option key={col.id} value={col.id}>
+                                  {col.name} ({col.role})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="prop-label">Y Data Column</label>
+                            <select
+                              aria-label="Curve Y Column"
+                              className="select"
+                              value={activeCurve.yColId}
+                              onChange={(e) => {
+                                const nextYId = e.target.value;
+                                const nextYCol = curveSheet.columns.find((col) => col.id === nextYId);
+                                patchGraph((g) => ({
+                                  ...g,
+                                  axes: g.axes.map((ax) =>
+                                    ax.position === 'left' && nextYCol
+                                      ? { ...ax, title: nextYCol.name, units: nextYCol.units }
+                                      : ax,
+                                  ),
+                                  curves: g.curves.map((c) =>
+                                    c.id === activeCurve.id
+                                      ? { ...c, yColId: nextYId, name: nextYCol?.name || c.name }
+                                      : c,
+                                  ),
+                                }));
+                              }}
+                            >
+                              {curveSheet.columns.map((col) => (
+                                <option key={col.id} value={col.id}>
+                                  {col.name} ({col.role})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ marginTop: 6, width: '100%' }}
+                          onClick={() => patchGraph((g) => swapXYColumnsOnGraph(g, activeCurve.id))}
+                        >
+                          Swap X / Y Columns
+                        </button>
+                      </div>
+                    )}
                     {graph.axes.some((a) => a.position === 'right') && (
                       <div className="prop-row">
                         <label className="prop-label">Y Axis Assignment</label>

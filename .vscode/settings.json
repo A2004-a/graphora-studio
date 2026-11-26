@@ -1,0 +1,4 @@
+{
+  "python.analysis.extraPaths": ["${workspaceFolder}/engine"],
+  "python.terminal.executeInFileDir": false
+}

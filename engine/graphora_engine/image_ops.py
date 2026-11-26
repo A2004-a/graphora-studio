@@ -97,7 +97,7 @@ def analyze_image_roi(payload: dict[str, Any]) -> dict[str, Any]:
         x2 = float(roi.get("x2", w - 1))
         y2 = float(roi.get("y2", h - 1))
         pixel_len = math.hypot(x2 - x1, y2 - y1)
-        n_samples = max(int(math.ceil(pixel_len)) + 1, 2)
+        n_samples = max(math.ceil(pixel_len) + 1, 2)
         xs = np.linspace(x1, x2, n_samples)
         ys = np.linspace(y1, y2, n_samples)
         # Bilinear interpolation clamped inside image bounds

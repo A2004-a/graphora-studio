@@ -115,7 +115,7 @@ def compute_fft(payload: dict[str, Any]) -> dict[str, Any]:
         dom_amp = safe_json_float(mag[idx])
 
     return {
-        "nSamples": int(n),
+        "nSamples": n,
         "samplingInterval": safe_json_float(dx),
         "samplingFrequency": safe_json_float(fs),
         "nyquistFrequency": safe_json_float(0.5 * fs),

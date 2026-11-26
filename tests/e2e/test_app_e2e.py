@@ -41,6 +41,7 @@ def main() -> None:
     vite_port = _find_free_port()
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "engine")
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["GRAPHORA_API_PORT"] = str(kernel_port)
 
     kernel_proc = subprocess.Popen(
@@ -72,9 +73,9 @@ def main() -> None:
             wait_for_http(f"http://127.0.0.1:{kernel_port}/api/v1/health", timeout_s=30)
             wait_for_http(f"http://127.0.0.1:{vite_port}/", timeout_s=30)
         except Exception:
-            if kernel_proc.poll() is not None:
+            if kernel_proc.poll() is not None and kernel_proc.stderr is not None:
                 print("Kernel stderr:", kernel_proc.stderr.read().decode(errors="replace"))
-            if vite_proc.poll() is not None:
+            if vite_proc.poll() is not None and vite_proc.stderr is not None:
                 print("Vite stderr:", vite_proc.stderr.read().decode(errors="replace"))
             raise
         print(f"Servers online: Kernel :{kernel_port} + Vite :{vite_port}")

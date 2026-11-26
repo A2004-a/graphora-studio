@@ -44,7 +44,7 @@ def process_matrix(payload: dict[str, Any]) -> dict[str, Any]:
         return {
             "rows": int(mat.shape[0]),
             "cols": int(mat.shape[1]),
-            "finiteCount": int(finite.size),
+            "finiteCount": finite.size,
             "min": safe_json_float(np.min(finite)),
             "max": safe_json_float(np.max(finite)),
             "mean": safe_json_float(np.mean(finite)),
@@ -98,7 +98,7 @@ def process_matrix(payload: dict[str, Any]) -> dict[str, Any]:
         zoom_y = new_rows / mat.shape[0]
         zoom_x = new_cols / mat.shape[1]
         filled = np.where(np.isfinite(mat), mat, float(np.nanmean(mat)))
-        out = ndimage.zoom(filled, (zoom_y, zoom_x), order=1)
+        out = np.asarray(ndimage.zoom(filled, (zoom_y, zoom_x), order=1), dtype=np.float64)
         return {"data": [safe_json_list(row) for row in out]}
 
     if op == "transform":
@@ -157,14 +157,15 @@ def process_matrix(payload: dict[str, Any]) -> dict[str, Any]:
         cg = contourpy.contour_generator(x=xs, y=ys, z=filled)
         lines_out = []
         for lvl in levels:
-            segs = cg.lines(float(lvl))
+            segs: Any = cg.lines(float(lvl))
             for seg in segs:
-                if len(seg) >= 2:
+                seg_arr = np.asarray(seg, dtype=np.float64)
+                if len(seg_arr) >= 2:
                     lines_out.append(
                         {
                             "level": safe_json_float(lvl),
-                            "x": safe_json_list(seg[:, 0]),
-                            "y": safe_json_list(seg[:, 1]),
+                            "x": safe_json_list(seg_arr[:, 0]),
+                            "y": safe_json_list(seg_arr[:, 1]),
                         }
                     )
         return {"levels": safe_json_list(levels), "lines": lines_out}

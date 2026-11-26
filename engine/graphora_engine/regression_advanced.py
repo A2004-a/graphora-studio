@@ -144,7 +144,7 @@ def run_advanced_regression(payload: dict[str, Any]) -> dict[str, Any]:
     leverage = np.einsum("ij,jk,ik->i", X_design, xtx_inv, X_design)
     leverage_clipped = np.clip(leverage, 0.0, 0.999999)
     cooks_d = (residuals ** 2 / max((p + 1) * mse, 1e-15)) * (leverage_clipped / np.maximum((1.0 - leverage_clipped) ** 2, 1e-12))
-    high_influence = [int(i) for i, d in enumerate(cooks_d) if d > (4.0 / n)]
+    high_influence = [i for i, d in enumerate(cooks_d) if d > (4.0 / n)]
 
     t_crit = float(stats.t.ppf(0.975, dof))
     se_mean = np.sqrt(np.maximum(mse * leverage_clipped, 0.0))
@@ -188,7 +188,7 @@ def run_bootstrap_or_monte_carlo(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValidationError("Bootstrap requires at least 3 numeric values.")
         stat_name = (payload.get("statistic") or "mean").lower()
         n_boot = max(200, min(int(payload.get("nIterations") or 2000), 20000))
-        stat_fn = np.median if stat_name == "median" else (lambda a: np.std(a, ddof=1)) if stat_name == "std" else np.mean
+        stat_fn: Any = np.median if stat_name == "median" else (lambda a: np.std(a, ddof=1)) if stat_name == "std" else np.mean
         obs = float(stat_fn(arr))
         samples = rng.choice(arr, size=(n_boot, arr.size), replace=True)
         boot_vals = np.array([stat_fn(row) for row in samples], dtype=np.float64)
@@ -233,7 +233,7 @@ def run_bootstrap_or_monte_carlo(payload: dict[str, Any]) -> dict[str, Any]:
         return {
             "mode": "monte_carlo",
             "expression": str(expr),
-            "nValid": int(sim_out.size),
+            "nValid": sim_out.size,
             "mean": safe_json_float(np.mean(sim_out)),
             "median": safe_json_float(med),
             "stdDev": safe_json_float(np.std(sim_out, ddof=1)),
@@ -257,7 +257,7 @@ def compare_datasets(payload: dict[str, Any]) -> dict[str, Any]:
     max_abs = float(np.max(np.abs(diff)))
     pr = stats.pearsonr(a, b) if a.size >= 3 and np.std(a) > 0 and np.std(b) > 0 else None
     return {
-        "n": int(a.size),
+        "n": a.size,
         "dropped": dropped,
         "rmse": safe_json_float(rmse),
         "mae": safe_json_float(mae),

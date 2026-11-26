@@ -247,7 +247,7 @@ def _read_xlsx_sheets(raw_bytes: bytes) -> dict[str, list[list[Any]]]:
                                 row_vals[col_idx] = num_txt
                     if max_col >= 0:
                         rows.append([row_vals.get(i) for i in range(max_col + 1)])
-        sheets[title] = rows
+                sheets[title] = rows
         if not sheets:
             raise ValidationError("XLSX file contains no readable worksheets.")
         return sheets
@@ -448,7 +448,7 @@ def inspect_and_import(payload: dict[str, Any]) -> dict[str, Any]:
     preview_only = bool(payload.get("previewOnly", False))
     target_rows = data_rows[:100] if preview_only else data_rows
 
-    col_overrides: dict[int, dict[str, Any]] = payload.get("columnOverrides") or {}
+    col_overrides: dict[Any, dict[str, Any]] = payload.get("columnOverrides") or {}
     columns_out: list[dict[str, Any]] = []
     assigned_x = False
 

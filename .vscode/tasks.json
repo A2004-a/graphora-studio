@@ -2,6 +2,13 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Graphora: Launch Desktop App",
+      "type": "shell",
+      "command": "python -B launch_graphora.py",
+      "group": "none",
+      "problemMatcher": []
+    },
+    {
       "label": "Graphora: Self-Test All",
       "type": "shell",
       "command": "npm run self-test",

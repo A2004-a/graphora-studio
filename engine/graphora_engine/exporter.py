@@ -8,7 +8,7 @@ import io
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import matplotlib
 matplotlib.use("Agg")
@@ -19,7 +19,7 @@ import numpy as np
 from scipy import signal as sp_signal, stats as sp_stats
 import xlsxwriter
 
-from .validation import ValidationError
+from .validation import ValidationError, _coerce_float
 
 
 _MARKER_MAP = {
@@ -146,10 +146,11 @@ def _draw_graph_into_ax(
             cmap_name = _COLORMAP_MAP.get((matrix.get("colormap") or "viridis").lower(), "viridis")
             filled = np.where(np.isfinite(mat_data), mat_data, float(np.nanmean(mat_data)))
             if chart_global == "surface3d":
+                ax3d = cast(Axes3D, ax)
                 xg, yg = np.meshgrid(xs, ys)
-                surf = ax.plot_surface(xg, yg, filled, cmap=cmap_name, edgecolor="none", antialiased=True)
+                surf = ax3d.plot_surface(xg, yg, filled, cmap=cmap_name, edgecolor="none", antialiased=True)
                 view3d = graph.get("view3d") or {}
-                ax.view_init(elev=float(view3d.get("pitch", 28)), azim=float(view3d.get("yaw", 38)))
+                ax3d.view_init(elev=float(view3d.get("pitch", 28)), azim=float(view3d.get("yaw", 38)))
                 fig.colorbar(surf, ax=ax, shrink=0.65, pad=0.08)
             elif chart_global == "contour":
                 cf = ax.contourf(xs, ys, filled, levels=14, cmap=cmap_name)
@@ -173,6 +174,21 @@ def _draw_graph_into_ax(
         xe_raw = curve.get("xError")
         ye_raw = curve.get("yError")
         ye_low_raw = curve.get("yErrorLow")
+        x_scale = (x_axis.get("scale") or "linear").lower()
+        is_categorical = x_scale == "category" or chart_global in {
+            "bar",
+            "column",
+            "horizontal_bar",
+            "stacked_bar",
+            "grouped_bar",
+            "pareto",
+            "pie",
+            "doughnut",
+            "radar",
+        }
+        has_explicit_x = len(x_raw) > 0
+        x_iter = x_raw if has_explicit_x else range(1, len(y_raw) + 1)
+
         x_lbls: list[Any] = []
         xs_list: list[float] = []
         ys_list: list[float] = []
@@ -180,42 +196,42 @@ def _draw_graph_into_ax(
         xe_list: list[float] = []
         ye_list: list[float] = []
         ye_low_list: list[float] = []
-        for idx, (xv, yv) in enumerate(zip(x_raw, y_raw)):
-            try:
-                fy = float(yv)
-            except (TypeError, ValueError):
-                continue
+        for idx, (xv, yv) in enumerate(zip(x_iter, y_raw)):
+            fy = _coerce_float(yv)
             if not math.isfinite(fy):
                 continue
-            try:
-                fx = float(xv)
-                if not math.isfinite(fx):
-                    fx = float(idx)
-            except (TypeError, ValueError):
-                fx = float(idx)
-            x_lbls.append(xv if xv is not None else idx + 1)
+            if not has_explicit_x:
+                fx = float(idx + 1)
+                x_lbl: Any = idx + 1
+            else:
+                fx = _coerce_float(xv)
+                if math.isfinite(fx):
+                    x_lbl = xv
+                else:
+                    is_blank = xv is None or isinstance(xv, bool) or (isinstance(xv, str) and not xv.strip())
+                    if is_blank:
+                        if not is_categorical:
+                            continue
+                        fx = float(len(xs_list))
+                        x_lbl = idx + 1
+                    else:
+                        fx = float(len(xs_list))
+                        x_lbl = str(xv).strip()
+            x_lbls.append(x_lbl)
             xs_list.append(fx)
             ys_list.append(fy)
             if z_raw and idx < len(z_raw):
-                try:
-                    zs_list.append(float(z_raw[idx]))
-                except (TypeError, ValueError):
-                    zs_list.append(0.0)
+                zv = _coerce_float(z_raw[idx])
+                zs_list.append(zv if math.isfinite(zv) else 0.0)
             if xe_raw and idx < len(xe_raw):
-                try:
-                    xe_list.append(abs(float(xe_raw[idx] or 0.0)))
-                except (TypeError, ValueError):
-                    xe_list.append(0.0)
+                xev = _coerce_float(xe_raw[idx])
+                xe_list.append(abs(xev) if math.isfinite(xev) else 0.0)
             if ye_raw and idx < len(ye_raw):
-                try:
-                    ye_list.append(abs(float(ye_raw[idx] or 0.0)))
-                except (TypeError, ValueError):
-                    ye_list.append(0.0)
+                yev = _coerce_float(ye_raw[idx])
+                ye_list.append(abs(yev) if math.isfinite(yev) else 0.0)
             if ye_low_raw and idx < len(ye_low_raw):
-                try:
-                    ye_low_list.append(abs(float(ye_low_raw[idx] or 0.0)))
-                except (TypeError, ValueError):
-                    ye_low_list.append(0.0)
+                yelv = _coerce_float(ye_low_raw[idx])
+                ye_low_list.append(abs(yelv) if math.isfinite(yelv) else 0.0)
         return (
             x_lbls,
             np.asarray(xs_list, dtype=np.float64),
@@ -228,6 +244,7 @@ def _draw_graph_into_ax(
 
     # Specialized global chart types (3D, Polar/Radar, Pie/Doughnut, Ternary, Spectrogram, Box/Violin)
     if chart_global in {"scatter3d", "line3d"}:
+        ax3d = cast(Axes3D, ax)
         for curve in curves:
             _, xs, ys, zs, _, _, _ = _clean_pairs(curve)
             if xs.size == 0:
@@ -236,11 +253,11 @@ def _draw_graph_into_ax(
             color = curve.get("color") or "#1d4ed8"
             label = curve.get("legendLabel") or curve.get("name") or "Series"
             if chart_global == "line3d":
-                ax.plot(xs, ys, z_vals, color=color, linewidth=float(curve.get("lineWidth") or 1.8), label=label)
+                ax3d.plot(xs, ys, z_vals, color=color, linewidth=float(curve.get("lineWidth") or 1.8), label=label)
             else:
-                ax.scatter(xs, ys, z_vals, color=color, s=float(curve.get("symbolSize") or 5) ** 2, label=label)
+                ax3d.scatter(xs, ys, zs=z_vals, color=color, s=float(curve.get("symbolSize") or 5) ** 2, label=label)
         view3d = graph.get("view3d") or {}
-        ax.view_init(elev=float(view3d.get("pitch", 28)), azim=float(view3d.get("yaw", 38)))
+        ax3d.view_init(elev=float(view3d.get("pitch", 28)), azim=float(view3d.get("yaw", 38)))
         ax.set_xlabel(_sci_text(x_axis.get("title") or "X"), fontsize=base_fs)
         ax.set_ylabel(_sci_text(y_axis.get("title") or "Y"), fontsize=base_fs)
         if graph.get("title"):
@@ -346,7 +363,7 @@ def _draw_graph_into_ax(
                     patch.set_alpha(0.45)
             else:
                 vp = ax.violinplot(data_cols, showmedians=True)
-                for body, col in zip(vp["bodies"], colors):
+                for body, col in zip(cast(Any, vp["bodies"]), colors):
                     body.set_facecolor(col)
                     body.set_alpha(0.45)
                 ax.set_xticks(np.arange(1, len(labels) + 1))
@@ -387,7 +404,7 @@ def _draw_graph_into_ax(
 
         if chart_type == "stacked_bar":
             idx = np.arange(ys.size)
-            if pos_stack is None or pos_stack.size != ys.size:
+            if pos_stack is None or neg_stack is None or pos_stack.size != ys.size:
                 pos_stack = np.zeros(ys.size, dtype=np.float64)
                 neg_stack = np.zeros(ys.size, dtype=np.float64)
             bottoms = np.where(ys >= 0, pos_stack, neg_stack)
@@ -664,7 +681,7 @@ def _draw_graph_into_ax(
             if t_fmt == "percent":
                 core = f"{val * 100:.{t_dec}f}%"
             elif t_sep:
-                core = f"{val:,.{min(t_dec, 4)}f}".rstrip("0").rstrip(".") if t_dec > 0 else f"{int(round(val)):,}"
+                core = f"{val:,.{min(t_dec, 4)}f}".rstrip("0").rstrip(".") if t_dec > 0 else f"{round(val):,}"
             elif t_fmt == "fixed":
                 core = f"{val:.{t_dec}f}"
             else:
@@ -858,7 +875,7 @@ def _draw_graph_into_ax(
 
 
 def _render_graph_into_ax(ax: plt.Axes, graph: dict[str, Any], font_scale: float = 1.0) -> None:
-    _draw_graph_into_ax(ax.figure, ax, graph, font_scale=font_scale)
+    _draw_graph_into_ax(cast(plt.Figure, ax.figure), ax, graph, font_scale=font_scale)
 
 
 def export_graph_or_figure(payload: dict[str, Any]) -> dict[str, Any]:
@@ -911,14 +928,14 @@ def export_graph_or_figure(payload: dict[str, Any]) -> dict[str, Any]:
                 g = graphs_by_id.get(item.get("graphId")) or item.get("graphSnapshot")
                 if g:
                     proj = get_subplot_projection(g)
-                    rect = [max(0.04, left + 0.06), max(0.05, bottom + 0.07), max(0.08, width - 0.09), max(0.08, height - 0.11)]
+                    rect = (max(0.04, left + 0.06), max(0.05, bottom + 0.07), max(0.08, width - 0.09), max(0.08, height - 0.11))
                     ax = fig.add_axes(rect, projection=proj) if proj else fig.add_axes(rect)
                     _draw_graph_into_ax(fig, ax, g, font_scale=font_scale)
             elif itype == "image" and item.get("imageId") and images_by_id.get(item["imageId"]):
                 try:
                     raw_img = base64.b64decode(str(images_by_id[item["imageId"]]).split(",")[-1])
                     arr = plt.imread(io.BytesIO(raw_img), format="png")
-                    ax_im = fig.add_axes([left, bottom, width, height])
+                    ax_im = fig.add_axes((left, bottom, width, height))
                     ax_im.imshow(arr)
                     ax_im.axis("off")
                 except Exception:
@@ -963,7 +980,7 @@ def export_graph_or_figure(payload: dict[str, Any]) -> dict[str, Any]:
                     )
                 )
             elif itype in {"line", "arrow"}:
-                ax_ov = fig.add_axes([0, 0, 1, 1], frameon=False)
+                ax_ov = fig.add_axes((0.0, 0.0, 1.0, 1.0), frameon=False)
                 ax_ov.set_axis_off()
                 ax_ov.set_xlim(0, 1)
                 ax_ov.set_ylim(0, 1)
@@ -977,7 +994,7 @@ def export_graph_or_figure(payload: dict[str, Any]) -> dict[str, Any]:
                 fig.add_artist(patches.Rectangle((left, bottom + 0.004), width, 0.004, transform=fig.transFigure, facecolor=col, edgecolor=col))
                 fig.text(left + width / 2, bottom + 0.014, f"{item.get('scaleLength', 100)} {item.get('scaleUnits', 'µm')}", ha="center", fontsize=9 * font_scale, fontweight="bold", color=col)
             elif itype == "colorbar":
-                ax_cb = fig.add_axes([left, bottom, max(0.018, width * 0.4), height])
+                ax_cb = fig.add_axes((left, bottom, max(0.018, width * 0.4), height))
                 sm = plt.cm.ScalarMappable(
                     cmap=_COLORMAP_MAP.get(str(item.get("cmap") or "viridis"), "viridis"),
                     norm=plt.Normalize(vmin=float(item.get("vmin") or 0.0), vmax=float(item.get("vmax") or 1.0)),

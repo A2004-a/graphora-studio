@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applySafeDomainTransform,
   binNumericColumn,
+  coerceNumeric,
   computeOutlierIndices,
   computeQuickSummary,
   fillSeriesValues,
@@ -9,8 +10,10 @@ import {
   getFilteredRowIndices,
   imputeMissingValues,
   removeDuplicateRows,
+  resolveDefaultXYColumns,
   sortWorksheetRows,
 } from './data/dataEngine';
+import { resolveCurveSeriesData } from './graph/seriesResolver';
 import { applyColumnFormula, recalculateWorksheet } from './formula/formulaEngine';
 import { coerceAxisValue, computeAxisDomain, formatTickValue, mapValueToPixel } from './graph/axisMath';
 import {
@@ -213,5 +216,55 @@ describe('Graphora Core Systems', () => {
       6,
     );
     expect(paths.length).toBeGreaterThan(5);
+  });
+
+  it('ignores blank or non-finite workbook rows without plotting (0, 0) and respects swapped XY roles', () => {
+    expect(coerceNumeric(null)).toBeNull();
+    expect(coerceNumeric('')).toBeNull();
+    expect(coerceNumeric('   ')).toBeNull();
+    expect(coerceNumeric(false)).toBeNull();
+    expect(coerceNumeric('0')).toBe(0);
+    expect(coerceNumeric(4)).toBe(4);
+
+    const proj = createEmptyProject();
+    const sh = proj.workbooks[0].sheets[0];
+    // Simulate user swapping A to Y and B to X and entering 4 pairs in a 25-row workbook
+    sh.columns[0].role = 'Y';
+    sh.columns[0].values = [1, 2, 3, 5, ...Array(21).fill(null)];
+    sh.columns[1].role = 'X';
+    sh.columns[1].values = [2, 4, 4, 6, ...Array(21).fill(null)];
+
+    const { xCol, yCols } = resolveDefaultXYColumns(sh.columns, [sh.columns[0].id]);
+    expect(xCol?.id).toBe(sh.columns[1].id);
+    expect(yCols.map((c) => c.id)).toEqual([sh.columns[0].id]);
+
+    const graph = createGraphTemplate('Test', 'Test', 'line_symbol', 'X', '', 'Y', '');
+    graph.curves.push({
+      id: 'c-sparse',
+      name: 'Sparse',
+      layerId: graph.layers[0].id,
+      chartType: 'line_symbol',
+      workbookId: proj.workbooks[0].id,
+      sheetId: sh.id,
+      xColId: sh.columns[0].id,
+      yColId: sh.columns[1].id,
+      color: '#1d4ed8',
+      lineWidth: 2,
+      lineOpacity: 1,
+      linePattern: 'solid',
+      symbol: 'circle',
+      symbolSize: 4,
+      symbolFill: '#1d4ed8',
+      symbolBorder: '#fff',
+      symbolOpacity: 1,
+      visible: true,
+      order: 0,
+      errorBar: { mode: 'none', capSize: 4, lineWidth: 1.2 },
+    });
+
+    const resolved = resolveCurveSeriesData(graph.curves[0], proj, 'linear', 'line_symbol');
+    expect(resolved.xs).toEqual([1, 2, 3, 5]);
+    expect(resolved.ys).toEqual([2, 4, 4, 6]);
+    expect(resolved.rowIndices).toEqual([0, 1, 2, 3]);
   });
 });

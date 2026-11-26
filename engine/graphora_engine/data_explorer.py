@@ -69,7 +69,7 @@ def explore_worksheet(payload: dict[str, Any]) -> dict[str, Any]:
                 "name": name,
                 "role": role,
                 "totalRows": len(vals),
-                "numericCount": int(finite.size),
+                "numericCount": finite.size,
                 "missingCount": missing,
                 "iqrOutliers": iqr_outliers,
                 "z3Outliers": z_outliers,

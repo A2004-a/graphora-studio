@@ -56,7 +56,7 @@ _SAFE_SYMPY_GLOBALS: dict[str, Any] = {
 }
 
 
-def _safe_parse(expr_txt: str, extra_syms: list[str] | None = None) -> sp.Expr:
+def _safe_parse(expr_txt: str, extra_syms: list[str] | None = None) -> Any:
     if not expr_txt or not expr_txt.strip():
         raise ValidationError("Mathematical expression cannot be empty.")
     if "__" in expr_txt or "import" in expr_txt or ";" in expr_txt:
@@ -123,7 +123,7 @@ def run_symbolic_math(payload: dict[str, Any]) -> dict[str, Any]:
         if lower is not None and upper is not None and str(lower) != "" and str(upper) != "":
             result_expr = sp.integrate(expr, (var_sym, float(lower), float(upper)))
             try:
-                numeric_value = safe_json_float(float(result_expr.evalf()))
+                numeric_value = safe_json_float(result_expr.evalf())
             except Exception:
                 numeric_value = None
         else:
@@ -132,7 +132,7 @@ def run_symbolic_math(payload: dict[str, Any]) -> dict[str, Any]:
         sols = sp.solve(expr, var_sym)
         return {
             "operation": op,
-            "input": str(expr_txt),
+            "input": expr_txt,
             "result": ", ".join(str(s) for s in sols) if sols else "No symbolic solution found",
             "solutions": [str(s) for s in sols],
             "latex": ", ".join(sp.latex(s) for s in sols),
@@ -142,7 +142,7 @@ def run_symbolic_math(payload: dict[str, Any]) -> dict[str, Any]:
         result_expr = expr.subs(subs_map)
         try:
             if not result_expr.free_symbols:
-                numeric_value = safe_json_float(float(result_expr.evalf()))
+                numeric_value = safe_json_float(result_expr.evalf())
         except Exception:
             pass
     elif op == "limit":
@@ -157,7 +157,7 @@ def run_symbolic_math(payload: dict[str, Any]) -> dict[str, Any]:
         result_expr = sp.limit(expr, var_sym, pt, dir=direction if direction in {"+", "-", "+-"} else "+-")
         try:
             if not result_expr.free_symbols:
-                numeric_value = safe_json_float(float(result_expr.evalf()))
+                numeric_value = safe_json_float(result_expr.evalf())
         except Exception:
             pass
     elif op == "series":
@@ -169,7 +169,7 @@ def run_symbolic_math(payload: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "operation": op,
-        "input": str(expr_txt),
+        "input": expr_txt,
         "result": str(result_expr),
         "latex": sp.latex(result_expr),
         "numericValue": numeric_value,

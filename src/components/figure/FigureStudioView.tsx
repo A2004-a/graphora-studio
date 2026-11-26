@@ -36,6 +36,7 @@ import {
   type SnapLine,
 } from '../../core/graph/editorEngine';
 import { FIGURE_DIMENSION_PRESETS } from '../../core/graph/stylePresets';
+import { resolveCurveSeriesData } from '../../core/graph/seriesResolver';
 import { useAppStore } from '../../store/useAppStore';
 import { GraphObjectPanel, type LayerNode, type ObjectNode } from '../graph/GraphObjectPanel';
 import { GuideLinesOverlay, HorizontalRuler, VerticalRuler } from '../graph/PrecisionRulers';
@@ -406,28 +407,15 @@ export const FigureStudioView: React.FC<Props> = ({ figure, onExportFigure }) =>
     if (targetGraphs.length < 2) return;
 
     const getCurveVals = (g: GraphDocument) => {
+      const xAx = g.axes.find((a) => a.position === 'bottom') ?? g.axes[0];
       const xs: number[] = [];
       const ys: number[] = [];
       g.curves
         .filter((c) => c.visible)
         .forEach((c) => {
-          if (c.inlineX && c.inlineY) {
-            c.inlineX.forEach((v) => typeof v === 'number' && Number.isFinite(v) && xs.push(v));
-            c.inlineY.forEach((v) => typeof v === 'number' && Number.isFinite(v) && ys.push(v));
-            return;
-          }
-          const wb = project.workbooks.find((w) => w.id === c.workbookId);
-          const sh = wb?.sheets.find((s) => s.id === c.sheetId);
-          const xc = sh?.columns.find((col) => col.id === c.xColId);
-          const yc = sh?.columns.find((col) => col.id === c.yColId);
-          if (sh && yc) {
-            for (let i = 0; i < sh.rowCount; i += 1) {
-              const xv = Number(xc ? xc.values[i] : i);
-              const yv = Number(yc.values[i]);
-              if (Number.isFinite(xv)) xs.push(xv);
-              if (Number.isFinite(yv)) ys.push(yv);
-            }
-          }
+          const resolved = resolveCurveSeriesData(c, project, xAx?.scale ?? 'linear', g.chartType);
+          xs.push(...resolved.xs);
+          ys.push(...resolved.ys);
         });
       return { xs, ys };
     };
@@ -1585,34 +1573,14 @@ export const FigureStudioView: React.FC<Props> = ({ figure, onExportFigure }) =>
                                 <line x1={32} y1={14} x2={32} y2={152} stroke="#334155" strokeWidth={1.2} />
                                 <line x1={32} y1={152} x2={304} y2={152} stroke="#334155" strokeWidth={1.2} />
                                 {(() => {
+                                  const xAx = linkedGraph.axes.find((a) => a.position === 'bottom') ?? linkedGraph.axes[0];
+                                  const yAx = linkedGraph.axes.find((a) => a.position === 'left') ?? linkedGraph.axes[1] ?? linkedGraph.axes[0];
                                   const seriesData = linkedGraph.curves
                                     .filter((c) => c.visible)
                                     .map((c) => {
-                                      let xs: number[] = [];
-                                      let ys: number[] = [];
-                                      if (c.inlineX && c.inlineY) {
-                                        xs = c.inlineX.filter((v): v is number => typeof v === 'number');
-                                        ys = c.inlineY.filter((v): v is number => typeof v === 'number');
-                                      } else {
-                                        const wb = project.workbooks.find((w) => w.id === c.workbookId);
-                                        const sh = wb?.sheets.find((s) => s.id === c.sheetId);
-                                        const xc = sh?.columns.find((col) => col.id === c.xColId);
-                                        const yc = sh?.columns.find((col) => col.id === c.yColId);
-                                        if (sh && yc) {
-                                          for (let i = 0; i < sh.rowCount; i += 1) {
-                                            const xv = Number(xc ? xc.values[i] : i);
-                                            const yv = Number(yc.values[i]);
-                                            if (Number.isFinite(xv) && Number.isFinite(yv)) {
-                                              xs.push(xv);
-                                              ys.push(yv);
-                                            }
-                                          }
-                                        }
-                                      }
-                                      return { c, xs, ys };
+                                      const resolved = resolveCurveSeriesData(c, project, xAx?.scale ?? 'linear', linkedGraph.chartType);
+                                      return { c, xs: resolved.xs, ys: resolved.ys };
                                     });
-                                  const xAx = linkedGraph.axes.find((a) => a.position === 'bottom') ?? linkedGraph.axes[0];
-                                  const yAx = linkedGraph.axes.find((a) => a.position === 'left') ?? linkedGraph.axes[1] ?? linkedGraph.axes[0];
                                   const allX = seriesData.flatMap((s) => s.xs);
                                   const allY = seriesData.flatMap((s) => s.ys);
                                   const xmin = !xAx.autoRange && xAx.min !== null ? xAx.min : allX.length ? Math.min(...allX) : 0;

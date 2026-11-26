@@ -17,18 +17,49 @@ export interface QuickSummary {
   max: number;
 }
 
+const INVALID_NUMERIC_TOKENS = new Set(['', 'na', 'nan', 'null', 'none', '-', '--', 'infinity', '-infinity', '+infinity']);
+
+export function coerceNumeric(val: CellValue | unknown): number | null {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (INVALID_NUMERIC_TOKENS.has(trimmed.toLowerCase())) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+const X_LIKE_ROLES = new Set<ColumnRole>(['X', 'Time', 'Date', 'Category', 'Frequency']);
+
+/** Resolve default X and Y columns honoring explicit column roles and avoiding self-plotting. */
+export function resolveDefaultXYColumns(
+  columns: WorkbookColumn[],
+  selectedColIds?: string[],
+): { xCol?: WorkbookColumn; yCols: WorkbookColumn[] } {
+  if (!columns.length) return { xCol: undefined, yCols: [] };
+  const xCol = columns.find((c) => X_LIKE_ROLES.has(c.role)) ?? columns[0];
+  const explicitSelectedYs = selectedColIds?.length
+    ? columns.filter((c) => selectedColIds.includes(c.id) && c.id !== xCol.id)
+    : [];
+  if (explicitSelectedYs.length) {
+    return { xCol, yCols: explicitSelectedYs };
+  }
+  const roleYs = columns.filter((c) => c.role === 'Y' && c.id !== xCol.id);
+  if (roleYs.length) {
+    return { xCol, yCols: roleYs };
+  }
+  const fallbackY = columns.find((c) => c.id !== xCol.id);
+  return { xCol, yCols: fallbackY ? [fallbackY] : [] };
+}
+
 export function extractNumericValues(values: CellValue[], maskedRows?: number[]): number[] {
   const maskSet = maskedRows ? new Set(maskedRows) : null;
   const out: number[] = [];
   for (let i = 0; i < values.length; i += 1) {
     if (maskSet?.has(i)) continue;
-    const v = values[i];
-    if (typeof v === 'number' && Number.isFinite(v)) {
-      out.push(v);
-    } else if (typeof v === 'string' && v.trim() !== '') {
-      const n = Number(v);
-      if (Number.isFinite(n)) out.push(n);
-    }
+    const n = coerceNumeric(values[i]);
+    if (n !== null) out.push(n);
   }
   return out;
 }
@@ -163,15 +194,6 @@ export function fillSeriesValues(
 
 function isMissingCell(val: CellValue): boolean {
   return val === null || val === undefined || (typeof val === 'string' && val.trim() === '');
-}
-
-function coerceNumeric(val: CellValue): number | null {
-  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
-  if (typeof val === 'string' && val.trim() !== '') {
-    const n = Number(val);
-    return Number.isFinite(n) ? n : null;
-  }
-  return null;
 }
 
 /** Find and replace cell text or numbers across a single column or entire worksheet. */

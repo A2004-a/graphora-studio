@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { GraphType } from './types/project';
 import { createGraphTemplate, STYLE_PRESETS } from './core/project/projectManager';
+import { resolveDefaultXYColumns } from './core/data/dataEngine';
 import { callEngine } from './services/engineClient';
 import { isTauriRuntime } from './services/engineClient';
 import { DEFAULT_PREFERENCES, saveExportedBinary } from './services/desktopStorage';
@@ -192,12 +193,8 @@ const WorkbenchShell: React.FC = () => {
       setModal({ type: 'plot', chartType });
       return;
     }
-    const xCol = sh.columns.find((c) => c.role === 'X' || c.role === 'Time') ?? sh.columns[0];
-    const yCols = colIdsOverride?.length
-      ? sh.columns.filter((c) => colIdsOverride.includes(c.id) && c.id !== xCol.id)
-      : sh.columns.filter((c) => c.role === 'Y');
-    const chosenYs = yCols.length ? yCols : sh.columns.filter((c) => c.id !== xCol.id).slice(0, 1);
-    if (!chosenYs.length) {
+    const { xCol, yCols: chosenYs } = resolveDefaultXYColumns(sh.columns, colIdsOverride);
+    if (!xCol || !chosenYs.length) {
       setModal({ type: 'plot', chartType });
       return;
     }

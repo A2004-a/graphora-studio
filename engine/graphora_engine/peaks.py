@@ -108,13 +108,14 @@ def analyze_peaks(payload: dict[str, Any]) -> dict[str, Any]:
                 try:
                     if fit_model == "gaussian":
                         s0 = w0 / (2.0 * math.sqrt(2.0 * math.log(2.0)))
-                        popt, _ = optimize.curve_fit(
+                        fit_pk: Any = optimize.curve_fit(
                             lambda xv, a, xc, s: a * np.exp(-0.5 * ((xv - xc) / s) ** 2),
                             xs,
                             ys,
                             p0=[pk_height, pk_center, s0],
                             maxfev=5000,
                         )
+                        popt, _ = fit_pk
                         fit_params = {
                             "model": "gaussian",
                             "amplitude": safe_json_float(popt[0]),
@@ -123,7 +124,7 @@ def analyze_peaks(payload: dict[str, Any]) -> dict[str, Any]:
                             "area": safe_json_float(popt[0] * abs(popt[2]) * math.sqrt(2.0 * math.pi)),
                         }
                     else:
-                        popt, _ = optimize.curve_fit(
+                        fit_pk2: Any = optimize.curve_fit(
                             lambda xv, a, xc, w: (2.0 * a / np.pi) * (w / (4.0 * (xv - xc) ** 2 + w ** 2)),
                             xs,
                             ys,
@@ -131,6 +132,7 @@ def analyze_peaks(payload: dict[str, Any]) -> dict[str, Any]:
                             bounds=([-np.inf, xs[0], 1e-12], [np.inf, xs[-1], (xs[-1] - xs[0]) * 4.0]),
                             maxfev=5000,
                         )
+                        popt, _ = fit_pk2
                         fit_params = {
                             "model": "lorentzian",
                             "area": safe_json_float(popt[0]),

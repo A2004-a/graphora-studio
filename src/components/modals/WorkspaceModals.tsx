@@ -3,6 +3,7 @@ import { BookOpen, Download, Eye, FilePlus2, FolderOpen, Printer, X } from 'luci
 import type { GraphType, ThemeMode } from '../../types/project';
 import type { SampleProjectId } from '../../core/project/sampleProjects';
 import { convertLength } from '../../core/graph/editorEngine';
+import { resolveDefaultXYColumns } from '../../core/data/dataEngine';
 import { buildExportableGraph, createGraphTemplate, STYLE_PRESETS } from '../../core/project/projectManager';
 import { callEngine } from '../../services/engineClient';
 import { saveExportedBinary, DEFAULT_PREFERENCES } from '../../services/desktopStorage';
@@ -19,11 +20,11 @@ export const PlotWizardModal: React.FC<{
   const [sheetId, setSheetId] = useState(curWb?.activeSheetId ?? curWb?.sheets[0]?.id ?? '');
   const curSheet = curWb?.sheets.find((s) => s.id === sheetId) ?? curWb?.sheets[0];
 
-  const [xColId, setXColId] = useState(curSheet?.columns.find((c) => c.role === 'X')?.id ?? curSheet?.columns[0]?.id ?? '');
-  const [yColIds, setYColIds] = useState<string[]>(() => {
-    const ys = curSheet?.columns.filter((c) => c.role === 'Y').map((c) => c.id) ?? [];
-    return ys.length ? [ys[0]] : curSheet?.columns[1] ? [curSheet.columns[1].id] : [];
-  });
+  const initialXY = resolveDefaultXYColumns(curSheet?.columns ?? []);
+  const [xColId, setXColId] = useState(initialXY.xCol?.id ?? '');
+  const [yColIds, setYColIds] = useState<string[]>(() =>
+    initialXY.yCols.length ? [initialXY.yCols[0].id] : [],
+  );
   const [yErrColId, setYErrColId] = useState(curSheet?.columns.find((c) => c.role === 'Y Error')?.id ?? '');
   const [chartType, setChartType] = useState<GraphType>(initialChartType);
   const [title, setTitle] = useState('');
@@ -36,13 +37,13 @@ export const PlotWizardModal: React.FC<{
 
   useEffect(() => {
     if (!curSheet) return;
+    const defaults = resolveDefaultXYColumns(curSheet.columns);
     if (!curSheet.columns.some((c) => c.id === xColId)) {
-      setXColId(curSheet.columns.find((c) => c.role === 'X')?.id ?? curSheet.columns[0]?.id ?? '');
+      setXColId(defaults.xCol?.id ?? '');
     }
     const validYs = yColIds.filter((id) => curSheet.columns.some((c) => c.id === id));
     if (!validYs.length) {
-      const ys = curSheet.columns.filter((c) => c.role === 'Y').map((c) => c.id);
-      setYColIds(ys.length ? [ys[0]] : curSheet.columns[1] ? [curSheet.columns[1].id] : []);
+      setYColIds(defaults.yCols.length ? [defaults.yCols[0].id] : []);
     }
     if (yErrColId && !curSheet.columns.some((c) => c.id === yErrColId)) {
       setYErrColId(curSheet.columns.find((c) => c.role === 'Y Error')?.id ?? '');
@@ -171,7 +172,20 @@ export const PlotWizardModal: React.FC<{
             </div>
             <div className="prop-row">
               <label className="prop-label">X Column</label>
-              <select className="select" value={xColId} onChange={(e) => setXColId(e.target.value)}>
+              <select
+                className="select"
+                value={xColId}
+                onChange={(e) => {
+                  const nextX = e.target.value;
+                  setXColId(nextX);
+                  setYColIds((prev) => {
+                    const filtered = prev.filter((id) => id !== nextX);
+                    if (filtered.length) return filtered;
+                    const alt = curSheet?.columns.find((c) => c.id !== nextX);
+                    return alt ? [alt.id] : prev;
+                  });
+                }}
+              >
                 {curSheet?.columns.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.role})</option>)}
               </select>
             </div>

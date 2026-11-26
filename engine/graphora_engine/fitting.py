@@ -90,7 +90,7 @@ def _build_builtin_model(
         )
 
     if model_id in {"polynomial", "quadratic", "cubic"}:
-        deg = 2 if model_id == "quadratic" else (3 if model_id == "cubic" else int(degree))
+        deg = 2 if model_id == "quadratic" else (3 if model_id == "cubic" else degree)
         if deg < 1 or deg > 12:
             raise ValidationError("Polynomial degree must be between 1 and 12.")
         names = [f"c{i}" for i in range(deg + 1)]
@@ -169,7 +169,7 @@ def _build_builtin_model(
     if model_id == "multi_gaussian":
         from scipy import signal as sp_signal
 
-        m = max(1, min(int(num_peaks), 8))
+        m = max(1, min(num_peaks, 8))
         y0 = float(np.percentile(y, 10))
         y_det = y - np.linspace(float(y[0]), float(y[-1]), y.size)
         det_span = max(float(np.ptp(y_det)), 1e-9)
@@ -216,7 +216,7 @@ def _build_builtin_model(
     if model_id == "multi_lorentzian":
         from scipy import signal as sp_signal
 
-        m = max(1, min(int(num_peaks), 8))
+        m = max(1, min(num_peaks, 8))
         y0 = float(np.percentile(y, 10))
         y_det = y - np.linspace(float(y[0]), float(y[-1]), y.size)
         det_span = max(float(np.ptp(y_det)), 1e-9)
@@ -429,10 +429,11 @@ def fit_curve(payload: dict[str, Any]) -> dict[str, Any]:
         if name in user_initial and user_initial[name] is not None:
             p0[idx] = float(user_initial[name])
         if name in user_bounds and isinstance(user_bounds[name], (list, tuple)) and len(user_bounds[name]) == 2:
-            if user_bounds[name][0] is not None:
-                lb[idx] = float(user_bounds[name][0])
-            if user_bounds[name][1] is not None:
-                ub[idx] = float(user_bounds[name][1])
+            lo_b, hi_b = user_bounds[name]
+            if lo_b is not None:
+                lb[idx] = float(lo_b)
+            if hi_b is not None:
+                ub[idx] = float(hi_b)
         # Clamp p0 strictly inside bounds
         if lb[idx] >= ub[idx]:
             raise ValidationError(f"Lower bound for '{name}' ({lb[idx]}) must be less than upper bound ({ub[idx]}).")
@@ -468,18 +469,19 @@ def fit_curve(payload: dict[str, Any]) -> dict[str, Any]:
 
     maxfev = int(payload.get("maxIterations") or 10000)
     try:
-        popt_free, pcov_free, infodict, mesg, ier = optimize.curve_fit(
+        fit_out: Any = optimize.curve_fit(
             packed_fn,
             x,
             y,
             p0=free_p0,
             sigma=sigma,
-            absolute_sigma=bool(sigma is not None),
+            absolute_sigma=sigma is not None,
             bounds=(free_lb, free_ub) if has_bounds else (-np.inf, np.inf),
             method=method,
             maxfev=maxfev,
             full_output=True,
         )
+        popt_free, pcov_free, infodict, mesg, ier = fit_out
         converged = True
     except Exception as exc:
         raise ValidationError(f"Curve fit failed to converge: {exc}") from exc
@@ -501,7 +503,7 @@ def fit_curve(payload: dict[str, Any]) -> dict[str, Any]:
     if not np.all(np.isfinite(residuals)):
         raise ValidationError("Model produced non-finite values during residual evaluation.")
 
-    n_obs = int(x.size)
+    n_obs = x.size
     dof = max(n_obs - n_free, 0)
     sse = float(np.sum(residuals ** 2))
     rmse = math.sqrt(sse / n_obs)

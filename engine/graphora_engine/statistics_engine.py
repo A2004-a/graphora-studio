@@ -14,7 +14,7 @@ from .validation import ValidationError, align_xy_pairs, safe_json_float, safe_j
 def descriptive_stats(values: list[Any], name: str = "Column") -> dict[str, Any]:
     """Compute complete descriptive statistics on a numerical dataset."""
     arr, dropped = to_finite_float_array(values, name=name)
-    n = int(arr.size)
+    n = arr.size
     mean = float(np.mean(arr))
     median = float(np.median(arr))
     q1, q3 = np.percentile(arr, [25, 75])
@@ -84,7 +84,7 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
             "statisticName": "t",
             "statistic": safe_json_float(res.statistic),
             "pValue": safe_json_float(res.pvalue),
-            "dof": int(arr.size - 1),
+            "dof": arr.size - 1,
             "effectSizeName": "Cohen's d",
             "effectSize": safe_json_float(d),
             "significant": bool(res.pvalue < alpha),
@@ -147,7 +147,7 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
             "statisticName": "t",
             "statistic": safe_json_float(res.statistic),
             "pValue": safe_json_float(res.pvalue),
-            "dof": int(a.size - 1),
+            "dof": a.size - 1,
             "effectSizeName": "Cohen's dz",
             "effectSize": safe_json_float(d),
             "significant": bool(res.pvalue < alpha),
@@ -224,7 +224,7 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
             "statisticName": "chi2",
             "statistic": safe_json_float(res.statistic),
             "pValue": safe_json_float(res.pvalue),
-            "dof": int(obs_clean.size - 1),
+            "dof": obs_clean.size - 1,
             "significant": bool(res.pvalue < alpha),
             "alpha": alpha,
             "assumptions": "Requires non-negative frequency counts and expected frequencies >= 5.",
@@ -272,7 +272,7 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
         lin = stats.linregress(x, y)
         return {
             "testType": "correlation",
-            "n": int(x.size),
+            "n": x.size,
             "pointsDropped": dropped,
             "pearsonR": safe_json_float(pr.statistic),
             "pearsonPValue": safe_json_float(pr.pvalue),
@@ -346,7 +346,7 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
         res = stats.kendalltau(x, y)
         return {
             "testType": "kendall",
-            "n": int(x.size),
+            "n": x.size,
             "pointsDropped": dropped,
             "tau": safe_json_float(res.statistic),
             "pValue": safe_json_float(res.pvalue),
@@ -378,7 +378,7 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
             "observedMeanDiff": safe_json_float(obs_diff),
             "nPermutations": n_perm,
             "pValue": safe_json_float(p_val),
-            "significant": bool(p_val < alpha),
+            "significant": p_val < alpha,
             "alpha": alpha,
             "assumptions": "Exact-style Monte Carlo label randomization under exchangeability H0.",
         }
@@ -444,7 +444,7 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
         arr, dropped = to_finite_float_array(groups[0], group_names[0])
         if arr.size < 5 or np.ptp(arr) == 0:
             raise ValidationError("Distribution fitting requires at least 5 non-constant observations.")
-        candidates = [("norm", stats.norm)]
+        candidates: list[tuple[str, Any]] = [("norm", stats.norm)]
         if np.all(arr > 0):
             candidates.extend([("expon", stats.expon), ("lognorm", stats.lognorm), ("weibull_min", stats.weibull_min)])
         fits_out = []
@@ -460,6 +460,6 @@ def run_statistical_test(payload: dict[str, Any]) -> dict[str, Any]:
                 }
             )
         fits_out.sort(key=lambda d: d["ksStatistic"] if d["ksStatistic"] is not None else 1.0)
-        return {"testType": "dist_fit", "n": int(arr.size), "bestFit": fits_out[0]["distribution"], "candidates": fits_out}
+        return {"testType": "dist_fit", "n": arr.size, "bestFit": fits_out[0]["distribution"], "candidates": fits_out}
 
     raise ValidationError(f"Unsupported statistical test '{test_type}'.")

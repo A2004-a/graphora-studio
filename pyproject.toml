@@ -1,0 +1,8 @@
+[tool.pyrefly]
+project-includes = [
+    "engine/**/*.py",
+    "tests/**/*.py",
+    "launch_graphora.py",
+]
+search-path = ["engine"]
+replace-imports-with-any = ["scipy", "scipy.*"]

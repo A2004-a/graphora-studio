@@ -71,7 +71,7 @@ def analyze_knife_edge_beam(payload: dict[str, Any]) -> dict[str, Any]:
         return amp * np.exp(-2.0 * ((xv - x0) / w) ** 2)
 
     # Fit 1: Exact erf profile (noise-robust)
-    popt_erf, pcov_erf = optimize.curve_fit(
+    fit_erf: Any = optimize.curve_fit(
         erf_model,
         x,
         p,
@@ -79,6 +79,7 @@ def analyze_knife_edge_beam(payload: dict[str, Any]) -> dict[str, Any]:
         bounds=([-np.inf, 0.0, float(x[0]) - span, 1e-12], [np.inf, np.inf, float(x[-1]) + span, span * 10.0]),
         maxfev=10000,
     )
+    popt_erf, pcov_erf = fit_erf
     p_fit = erf_model(x, *popt_erf)
     erf_res = p - p_fit
     erf_sse = float(np.sum(erf_res ** 2))
@@ -89,7 +90,7 @@ def analyze_knife_edge_beam(payload: dict[str, Any]) -> dict[str, Any]:
 
     # Fit 2: Gaussian on |dP/dx|
     a_init = float(abs_deriv[idx_peak])
-    popt_g, pcov_g = optimize.curve_fit(
+    fit_g: Any = optimize.curve_fit(
         gauss_deriv_model,
         x,
         abs_deriv,
@@ -97,6 +98,7 @@ def analyze_knife_edge_beam(payload: dict[str, Any]) -> dict[str, Any]:
         bounds=([0.0, float(x[0]) - span, 1e-12], [np.inf, float(x[-1]) + span, span * 10.0]),
         maxfev=10000,
     )
+    popt_g, pcov_g = fit_g
     g_fit = gauss_deriv_model(x, *popt_g)
     g_res = abs_deriv - g_fit
     g_sse = float(np.sum(g_res ** 2))
@@ -120,7 +122,7 @@ def analyze_knife_edge_beam(payload: dict[str, Any]) -> dict[str, Any]:
         "positionUnit": pos_unit,
         "powerUnit": pow_unit,
         "scanDirection": "opening" if direction > 0 else "blocking",
-        "pointsUsed": int(x.size),
+        "pointsUsed": x.size,
         "pointsDropped": dropped,
         "erfModel": {
             "beamRadius_1e2": safe_json_float(w_erf),
@@ -231,7 +233,8 @@ def propagate_uncertainty(payload: dict[str, Any]) -> dict[str, Any]:
     contributions: list[dict[str, Any]] = []
     for name, info in variables.items():
         sigma = float(info.get("uncertainty") or 0.0)
-        partial = float(sp.diff(expr, sym_map[name]).evalf(subs=subs))
+        diff_expr: Any = sp.diff(expr, sym_map[name])
+        partial = float(diff_expr.evalf(subs=subs))
         contrib = (partial * sigma) ** 2
         var_sum += contrib
         contributions.append(

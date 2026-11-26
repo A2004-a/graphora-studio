@@ -69,12 +69,17 @@ fn spawn_engine_server(engine_dir: &PathBuf, port: u16) -> Option<Child> {
         }
     }
 
-    let mut cmd = Command::new("python");
-    cmd.arg("-m")
+    let python_bin = std::env::var_os("GRAPHORA_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("python"));
+    let mut cmd = Command::new(python_bin);
+    cmd.arg("-B")
+        .arg("-m")
         .arg("graphora_engine.server")
         .arg("--port")
         .arg(port.to_string())
         .env("PYTHONPATH", engine_dir)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
@@ -207,11 +212,16 @@ fn call_engine_stdio(
         "payload": payload_val
     });
 
-    let mut cmd = Command::new("python");
-    cmd.arg("-m")
+    let python_bin = std::env::var_os("GRAPHORA_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("python"));
+    let mut cmd = Command::new(python_bin);
+    cmd.arg("-B")
+        .arg("-m")
         .arg("graphora_engine.server")
         .arg("--stdio")
         .env("PYTHONPATH", &state.engine_dir)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -249,14 +259,22 @@ fn call_engine_stdio(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let port = find_free_port();
+    let external_port = std::env::var("GRAPHORA_EXTERNAL_KERNEL_PORT")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u16>().ok())
+        .filter(|&p| p > 0);
+    let port = external_port.unwrap_or_else(find_free_port);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .setup(move |app| {
             let engine_dir = resolve_engine_dir(app.handle());
-            let child = spawn_engine_server(&engine_dir, port);
+            let child = if external_port.is_some() {
+                None
+            } else {
+                spawn_engine_server(&engine_dir, port)
+            };
             app.manage(EngineState {
                 port,
                 child: Mutex::new(child),

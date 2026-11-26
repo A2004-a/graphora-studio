@@ -32,7 +32,7 @@ def run_advanced_signal(payload: dict[str, Any]) -> dict[str, Any]:
         duration = float(x[-1] - x[0]) if x.size > 1 else 0.0
         return {
             "operation": "metrics",
-            "samples": int(y.size),
+            "samples": y.size,
             "dropped": dropped,
             "samplingRate": safe_json_float(fs) if is_uni else None,
             "meanDC": safe_json_float(np.mean(y)),

@@ -21,10 +21,9 @@ import type {
   GraphAnnotation,
   GraphDocument,
   GraphLayer,
-  GraphoraProject,
   MatrixDocument,
 } from '../../types/project';
-import { coerceAxisValue, computeAxisDomain, formatTickValue, mapValueToPixel } from '../../core/graph/axisMath';
+import { computeAxisDomain, formatTickValue, mapValueToPixel } from '../../core/graph/axisMath';
 import {
   computeParetoData,
   computePPPlotData,
@@ -39,6 +38,7 @@ import {
   type LengthUnit,
   type SnapLine,
 } from '../../core/graph/editorEngine';
+import { resolveCurveSeriesData, type ResolvedSeries } from '../../core/graph/seriesResolver';
 import { createDefaultAxis } from '../../core/project/projectManager';
 import { useAppStore } from '../../store/useAppStore';
 import { GraphObjectPanel, type LayerNode, type ObjectNode } from './GraphObjectPanel';
@@ -50,115 +50,6 @@ interface Props {
   onOpenFit?: () => void;
   onOpenPeaks?: () => void;
   onOpenExport?: () => void;
-}
-
-interface ResolvedSeries {
-  curve: CurveSeries;
-  xs: number[];
-  ys: number[];
-  zs: number[];
-  xLabels: string[];
-  yErr: number[];
-  yErrLow: number[];
-  xErr: number[];
-}
-
-function resolveCurveData(curve: CurveSeries, project: GraphoraProject, xScale: AxisConfig['scale'] = 'linear'): ResolvedSeries {
-  if (curve.inlineX && curve.inlineY) {
-    const xs: number[] = [];
-    const ys: number[] = [];
-    for (let i = 0; i < Math.min(curve.inlineX.length, curve.inlineY.length); i += 1) {
-      const xv = curve.inlineX[i];
-      const yv = curve.inlineY[i];
-      if (typeof xv === 'number' && Number.isFinite(xv) && typeof yv === 'number' && Number.isFinite(yv)) {
-        xs.push(xv);
-        ys.push(yv);
-      }
-    }
-    return { curve, xs, ys, zs: [], xLabels: xs.map(String), yErr: [], yErrLow: [], xErr: [] };
-  }
-
-  const wb = project.workbooks.find((w) => w.id === curve.workbookId);
-  const sh = wb?.sheets.find((s) => s.id === curve.sheetId);
-  const xCol = sh?.columns.find((c) => c.id === curve.xColId);
-  const yCol = sh?.columns.find((c) => c.id === curve.yColId);
-  const zCol = curve.zColId ? sh?.columns.find((c) => c.id === curve.zColId) : undefined;
-  const xErrCol = curve.xErrColId ? sh?.columns.find((c) => c.id === curve.xErrColId) : undefined;
-  const yErrCol = curve.yErrColId ? sh?.columns.find((c) => c.id === curve.yErrColId) : undefined;
-  const yErrLowCol = curve.yErrLowColId ? sh?.columns.find((c) => c.id === curve.yErrLowColId) : undefined;
-
-  if (!sh || !yCol) {
-    return { curve, xs: [], ys: [], zs: [], xLabels: [], yErr: [], yErrLow: [], xErr: [] };
-  }
-
-  const masked = new Set([...(xCol?.maskedRows ?? []), ...(yCol.maskedRows ?? [])]);
-  const xs: number[] = [];
-  const ys: number[] = [];
-  const zs: number[] = [];
-  const xLabels: string[] = [];
-  const yErr: number[] = [];
-  const yErrLow: number[] = [];
-  const xErr: number[] = [];
-
-  for (let i = 0; i < sh.rowCount; i += 1) {
-    if (masked.has(i)) continue;
-    const rawY = yCol.values[i];
-    const numY = typeof rawY === 'number' ? rawY : Number(rawY);
-    if (!Number.isFinite(numY)) continue;
-
-    const rawX = xCol ? xCol.values[i] : i + 1;
-    const numX = xScale === 'date' || xScale === 'time' ? coerceAxisValue(rawX, xScale) : typeof rawX === 'number' ? rawX : Number(rawX);
-    xs.push(Number.isFinite(numX) ? numX : i);
-    xLabels.push(rawX === null || rawX === undefined ? String(i + 1) : String(rawX));
-    ys.push(numY);
-
-    if (zCol) {
-      const zv = Number(zCol.values[i]);
-      zs.push(Number.isFinite(zv) ? zv : 0);
-    }
-    if (yErrCol) {
-      const ev = Number(yErrCol.values[i]);
-      const absEv = Number.isFinite(ev) ? Math.abs(ev) : 0;
-      yErr.push(absEv);
-      if (yErrLowCol) {
-        const el = Number(yErrLowCol.values[i]);
-        yErrLow.push(Number.isFinite(el) ? Math.abs(el) : absEv);
-      } else {
-        yErrLow.push(absEv);
-      }
-    } else if (yErrLowCol) {
-      const el = Number(yErrLowCol.values[i]);
-      yErr.push(0);
-      yErrLow.push(Number.isFinite(el) ? Math.abs(el) : 0);
-    }
-    if (xErrCol) {
-      const ev = Number(xErrCol.values[i]);
-      xErr.push(Number.isFinite(ev) ? Math.abs(ev) : 0);
-    }
-  }
-
-  // Calculated uncertainty error-bar modes
-  if (curve.errorBar.mode === 'percent' && ys.length) {
-    const pct = (curve.errorBar.percentValue ?? 5) / 100;
-    const errs = ys.map((v) => Math.abs(v * pct));
-    yErr.splice(0, yErr.length, ...errs);
-    yErrLow.splice(0, yErrLow.length, ...errs);
-  } else if (
-    (curve.errorBar.mode === 'stddev' ||
-      curve.errorBar.mode === 'stderr' ||
-      curve.errorBar.mode === 'ci95') &&
-    ys.length > 1
-  ) {
-    const mean = ys.reduce((a, b) => a + b, 0) / ys.length;
-    const sd = Math.sqrt(ys.reduce((a, b) => a + (b - mean) ** 2, 0) / (ys.length - 1));
-    const se = sd / Math.sqrt(ys.length);
-    const val = curve.errorBar.mode === 'stddev' ? sd : curve.errorBar.mode === 'stderr' ? se : se * 1.96;
-    const errs = ys.map(() => val);
-    yErr.splice(0, yErr.length, ...errs);
-    yErrLow.splice(0, yErrLow.length, ...errs);
-  }
-
-  return { curve, xs, ys, zs, xLabels, yErr, yErrLow, xErr };
 }
 
 function drawSymbol(
@@ -467,8 +358,11 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
   const topAxis = graph.axes.find((a) => a.position === 'top');
 
   const resolvedSeries = useMemo(
-    () => graph.curves.filter((c) => c.visible).map((c) => resolveCurveData(c, project, primaryXAxis.scale)),
-    [graph.curves, primaryXAxis.scale, project],
+    () =>
+      graph.curves
+        .filter((c) => c.visible)
+        .map((c) => resolveCurveSeriesData(c, project, primaryXAxis.scale, graph.chartType)),
+    [graph.chartType, graph.curves, primaryXAxis.scale, project],
   );
 
   const precomputedDistributions = useMemo(() => {
@@ -1793,7 +1687,7 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
           py: p.py,
           x: s.xs[p.origIndex],
           y: s.ys[p.origIndex],
-          index: p.origIndex,
+          index: s.rowIndices[p.origIndex] ?? p.origIndex,
           curveId: c.id,
           seriesName: c.name,
           color: c.color,
@@ -2277,6 +2171,22 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
         });
       }
       ctx.restore();
+    }
+
+    if (
+      graph.curves.length > 0 &&
+      !linkedMatrix &&
+      resolvedSeries.every((s) => s.ys.length === 0)
+    ) {
+      drawRichSciText(
+        ctx,
+        'No complete numeric (X, Y) pairs to plot yet — enter values in bound columns.',
+        left + width / 2,
+        top + height / 2,
+        Math.max(11, graph.style.fontSize),
+        graph.style.fontFamily,
+        { align: 'center', color: '#64748b' },
+      );
     }
 
     ctx.restore();

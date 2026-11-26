@@ -64,9 +64,10 @@ def run_numerical_solver(payload: dict[str, Any]) -> dict[str, Any]:
             if y1 == 0.0:
                 roots_found.append(float(xs_scan[i]))
             elif y1 * y2 < 0.0:
-                r = optimize.brentq(f_scalar, float(xs_scan[i]), float(xs_scan[i + 1]), maxiter=200)
+                r_raw: Any = optimize.brentq(f_scalar, float(xs_scan[i]), float(xs_scan[i + 1]), maxiter=200)
+                r = float(r_raw)
                 if not any(abs(r - prev) < 1e-6 for prev in roots_found):
-                    roots_found.append(float(r))
+                    roots_found.append(r)
 
         method_used = "brentq"
         if not roots_found:
