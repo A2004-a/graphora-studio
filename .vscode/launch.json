@@ -1,0 +1,34 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "GRAPHORA STUDIO: Launch Application",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/launch_graphora.py",
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "GRAPHORA STUDIO: Scientific Kernel Self-Test",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/engine/main.py",
+      "args": ["--self-test"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "GRAPHORA STUDIO: E2E Playwright Test",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/tests/e2e/test_app_e2e.py",
+      "args": ["--cleanup"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    }
+  ]
+}
