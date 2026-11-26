@@ -190,6 +190,7 @@ describe('Graphora Core Systems', () => {
   it('formats SI engineering ticks, parses date/time axes, and computes advanced plots', () => {
     expect(formatTickValue(1500, 'engineering', 2, 'linear')).toBe('1.5k');
     expect(formatTickValue(0.0025, 'engineering', 2, 'linear')).toBe('2.5m');
+    expect(formatTickValue(12500, 'thousands', 0, 'linear', { prefix: '$', suffix: 'M', thousandsSep: true })).toBe('$12,500M');
     expect(coerceAxisValue('01:30:00', 'time')).toBe(5400);
     expect(Number.isFinite(coerceAxisValue('2026-11-26', 'date'))).toBe(true);
 
