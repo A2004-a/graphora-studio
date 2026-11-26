@@ -154,6 +154,7 @@ def main() -> int:
                 [sys.executable, "-B", str(ENGINE_ENTRY), "--port", str(kernel_port)],
                 cwd=str(ROOT),
                 env=env,
+                stdin=subprocess.DEVNULL,
             )
             if not wait_for_service(f"http://127.0.0.1:{kernel_port}/api/v1/health", kernel, "Scientific Kernel", 45.0):
                 return 1
@@ -193,7 +194,12 @@ def main() -> int:
                 vite_cmd = ["cmd", "/c", "npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"]
             else:
                 vite_cmd = ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"]
-            vite = subprocess.Popen(vite_cmd, cwd=str(ROOT), env=env)
+            vite = subprocess.Popen(
+                vite_cmd,
+                cwd=str(ROOT),
+                env=env,
+                stdin=subprocess.DEVNULL,
+            )
             if not wait_for_service(f"http://127.0.0.1:{vite_port}/", vite, "Vite dev server", 45.0):
                 return 1
 
