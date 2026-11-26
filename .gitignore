@@ -8,5 +8,10 @@ __pycache__/
 .vitest/
 *.exe
 *.msi
+*.tsbuildinfo
 .impeccable/
 test-results/
+.env
+.env.local
+.DS_Store
+Thumbs.db

@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new scientific analysis method, plot type, or figure editing capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Scientific Workflow Need
+      description: Describe the research, analysis, or publication figure workflow this solves.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Capability & Validation Criteria
+      description: Outline expected inputs/outputs, mathematical formulation, and test benchmark if applicable.
+    validations:
+      required: true

@@ -1,0 +1,97 @@
+name: GRAPHORA STUDIO CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend-and-kernel:
+    name: Build, TypeScript, Vitest & Python Kernel
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: engine/requirements.txt
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Python Scientific Kernel dependencies
+        run: pip install -r engine/requirements.txt
+
+      - name: Run build, Vitest unit suite & Python kernel self-test
+        run: npm run self-test
+
+      - name: Verify launcher HTTP & Vite proxy
+        run: python launch_graphora.py --self-test
+
+  playwright-e2e:
+    name: End-to-End UI & Kernel Suite
+    needs: frontend-and-kernel
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies & Playwright Chromium
+        run: |
+          npm ci
+          pip install -r engine/requirements.txt -r tests/requirements-e2e.txt
+          python -m playwright install chromium
+
+      - name: Run 27-step E2E test suite
+        run: python tests/e2e/test_app_e2e.py --cleanup
+
+  rust-tauri:
+    name: Rust Tauri Shell Clippy & Check
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Build frontend assets for Tauri
+        run: npm ci && npm run build
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Run Cargo Clippy and Check
+        working-directory: src-tauri
+        run: |
+          cargo clippy -- -D warnings
+          cargo check --all-targets

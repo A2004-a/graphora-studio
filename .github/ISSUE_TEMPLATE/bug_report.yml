@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a crash, numerical inaccuracy, UI glitch, or export issue in GRAPHORA STUDIO
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for reporting an issue with GRAPHORA STUDIO.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Area
+      options:
+        - Workbook & Data Engine
+        - Graph Editor & Canvas
+        - Multi-Panel Figure Composer
+        - Scientific Kernel (Fit / Peaks / FFT / Stats / ODE)
+        - Publication Export (EPS / SVG / PDF / PNG / TIFF / XLSX)
+        - Desktop Shell / Launcher (Tauri / Launch Script)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Provide exact steps, sample dataset, or equation/parameters used.
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs Actual Behavior
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "e.g., Windows 11, Python 3.14, Node 20, Tauri Debug / Vite Browser"
+    validations:
+      required: true
