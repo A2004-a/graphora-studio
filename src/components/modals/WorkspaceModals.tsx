@@ -1,0 +1,466 @@
+import React, { useState } from 'react';
+import { BookOpen, Download, FilePlus2, FolderOpen, X } from 'lucide-react';
+import type { GraphType, ThemeMode } from '../../types/project';
+import type { SampleProjectId } from '../../core/project/sampleProjects';
+import { createGraphTemplate, STYLE_PRESETS } from '../../core/project/projectManager';
+import { callEngine } from '../../services/engineClient';
+import { saveExportedBinary } from '../../services/desktopStorage';
+import { useAppStore } from '../../store/useAppStore';
+
+export const PlotWizardModal: React.FC<{
+  initialChartType?: GraphType;
+  onClose: () => void;
+}> = ({ initialChartType = 'line_symbol', onClose }) => {
+  const { project, addGraph, logConsole } = useAppStore();
+  const wb = project.workbooks[0];
+  const [wbId, setWbId] = useState(wb?.id ?? '');
+  const curWb = project.workbooks.find((w) => w.id === wbId) ?? wb;
+  const [sheetId, setSheetId] = useState(curWb?.activeSheetId ?? curWb?.sheets[0]?.id ?? '');
+  const curSheet = curWb?.sheets.find((s) => s.id === sheetId) ?? curWb?.sheets[0];
+
+  const [xColId, setXColId] = useState(curSheet?.columns.find((c) => c.role === 'X')?.id ?? curSheet?.columns[0]?.id ?? '');
+  const [yColIds, setYColIds] = useState<string[]>(() => {
+    const ys = curSheet?.columns.filter((c) => c.role === 'Y').map((c) => c.id) ?? [];
+    return ys.length ? [ys[0]] : curSheet?.columns[1] ? [curSheet.columns[1].id] : [];
+  });
+  const [yErrColId, setYErrColId] = useState(curSheet?.columns.find((c) => c.role === 'Y Error')?.id ?? '');
+  const [chartType, setChartType] = useState<GraphType>(initialChartType);
+  const [title, setTitle] = useState('');
+
+  const create = () => {
+    if (!curWb || !curSheet || !yColIds.length) return;
+    const xCol = curSheet.columns.find((c) => c.id === xColId) ?? curSheet.columns[0];
+    const firstY = curSheet.columns.find((c) => c.id === yColIds[0]);
+    const graphTitle = title.trim() || `${firstY?.name ?? 'Signal'} vs ${xCol?.name ?? 'Index'}`;
+    const g = createGraphTemplate(
+      graphTitle,
+      graphTitle,
+      chartType,
+      xCol?.name ?? 'X',
+      xCol?.units ?? '',
+      firstY?.name ?? 'Y',
+      firstY?.units ?? '',
+    );
+    const palette = STYLE_PRESETS.publication.palette;
+    yColIds.forEach((yid, idx) => {
+      const yCol = curSheet.columns.find((c) => c.id === yid);
+      if (!yCol) return;
+      const color = palette[idx % palette.length];
+      g.curves.push({
+        id: `curve-${crypto.randomUUID().slice(0, 8)}`,
+        name: yCol.name,
+        layerId: g.layers[0].id,
+        chartType,
+        workbookId: curWb.id,
+        sheetId: curSheet.id,
+        xColId: xCol.id,
+        yColId: yCol.id,
+        yErrColId: yErrColId || undefined,
+        color,
+        lineWidth: 2,
+        lineOpacity: 1,
+        linePattern: chartType === 'scatter' ? 'none' : 'solid',
+        symbol: chartType === 'scatter' || chartType === 'line_symbol' || chartType === 'error_bar' ? 'circle' : 'none',
+        symbolSize: 4.5,
+        symbolFill: color,
+        symbolBorder: '#ffffff',
+        symbolOpacity: 1,
+        visible: true,
+        order: idx,
+        errorBar: {
+          mode: yErrColId ? 'column' : chartType === 'error_bar' ? 'stddev' : 'none',
+          capSize: 4,
+          lineWidth: 1.3,
+        },
+      });
+    });
+    addGraph(g);
+    logConsole('success', `Created ${chartType} graph '${g.name}'.`);
+    onClose();
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-window">
+        <div className="modal-header">
+          <h3 className="modal-title">Graph Creation Wizard</h3>
+          <button className="icon-btn" onClick={onClose}><X size={16} /></button>
+        </div>
+        <div className="modal-body">
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div className="prop-row">
+              <label className="prop-label">Workbook</label>
+              <select className="select" value={wbId} onChange={(e) => setWbId(e.target.value)}>
+                {project.workbooks.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </select>
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">Worksheet</label>
+              <select className="select" value={sheetId} onChange={(e) => setSheetId(e.target.value)}>
+                {curWb?.sheets.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">Graph Type</label>
+              <select className="select" value={chartType} onChange={(e) => setChartType(e.target.value as GraphType)}>
+                <option value="line">Line</option>
+                <option value="scatter">Scatter</option>
+                <option value="line_symbol">Line + Symbol</option>
+                <option value="error_bar">Error Bar</option>
+                <option value="area">Area</option>
+                <option value="column">Column</option>
+                <option value="horizontal_bar">Horizontal Bar</option>
+                <option value="histogram">Histogram</option>
+                <option value="box">Box Plot</option>
+                <option value="violin">Violin Plot</option>
+                <option value="stem">Stem</option>
+                <option value="step">Step</option>
+                <option value="bubble">Bubble</option>
+                <option value="polar">Polar</option>
+                <option value="radar">Radar</option>
+                <option value="pie">Pie</option>
+                <option value="doughnut">Doughnut</option>
+              </select>
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">Graph Title (optional)</label>
+              <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Auto from columns" />
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">X Column</label>
+              <select className="select" value={xColId} onChange={(e) => setXColId(e.target.value)}>
+                {curSheet?.columns.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.role})</option>)}
+              </select>
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">Y Error Column (optional)</label>
+              <select className="select" value={yErrColId} onChange={(e) => setYErrColId(e.target.value)}>
+                <option value="">None</option>
+                {curSheet?.columns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <div className="prop-row" style={{ marginTop: 8 }}>
+            <label className="prop-label">Y Columns (select one or more)</label>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {curSheet?.columns.map((c) => (
+                <label key={c.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 8px', border: '1px solid var(--border-subtle)', borderRadius: 4 }}>
+                  <input
+                    type="checkbox"
+                    checked={yColIds.includes(c.id)}
+                    onChange={() =>
+                      setYColIds((prev) => (prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id]))
+                    }
+                  />
+                  <span>{c.name}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={!yColIds.length} onClick={create}>Generate Graph</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const ExportGraphModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { project, activeTabId, preferences, logConsole } = useAppStore();
+  const activeTabGraph = project.graphs.find((g) => `tab-${g.id}` === activeTabId) ?? project.graphs[0];
+  const activeTabFigure = project.figures.find((f) => `tab-${f.id}` === activeTabId);
+
+  const [targetKind, setTargetKind] = useState<'graph' | 'figure'>(activeTabFigure ? 'figure' : 'graph');
+  const [graphId, setGraphId] = useState(activeTabGraph?.id ?? '');
+  const [figureId, setFigureId] = useState(activeTabFigure?.id ?? project.figures[0]?.id ?? '');
+  const [format, setFormat] = useState<'svg' | 'pdf' | 'png' | 'jpeg' | 'tiff'>(preferences.exportDefaultFormat);
+  const [dpi, setDpi] = useState(preferences.exportDefaultDpi);
+  const [widthInches, setWidthInches] = useState(7.0);
+  const [heightInches, setHeightInches] = useState(4.8);
+  const [fontScale, setFontScale] = useState(1.0);
+  const [transparent, setTransparent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const resolveGraphWithData = (gId: string) => {
+    const g = project.graphs.find((x) => x.id === gId);
+    if (!g) return null;
+    const xAxis = g.axes.find((a) => a.position === 'bottom') ?? g.axes[0];
+    const yAxis = g.axes.find((a) => a.position === 'left') ?? g.axes[1] ?? g.axes[0];
+    return {
+      title: g.title,
+      chartType: g.chartType,
+      style: g.style,
+      xAxis,
+      yAxis,
+      annotations: g.annotations,
+      curves: g.curves.map((c) => {
+        if (c.inlineX && c.inlineY) {
+          return { ...c, x: c.inlineX, y: c.inlineY };
+        }
+        const wb = project.workbooks.find((w) => w.id === c.workbookId);
+        const sh = wb?.sheets.find((s) => s.id === c.sheetId);
+        const xCol = sh?.columns.find((col) => col.id === c.xColId);
+        const yCol = sh?.columns.find((col) => col.id === c.yColId);
+        const yErrCol = c.yErrColId ? sh?.columns.find((col) => col.id === c.yErrColId) : undefined;
+        return {
+          ...c,
+          x: xCol?.values ?? [],
+          y: yCol?.values ?? [],
+          yError: yErrCol?.values,
+        };
+      }),
+    };
+  };
+
+  const runExport = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const payload: Record<string, unknown> = {
+        format,
+        dpi,
+        widthInches,
+        heightInches,
+        fontScale,
+        transparent,
+      };
+      let baseName = 'graphora_figure';
+      if (targetKind === 'figure') {
+        const fig = project.figures.find((f) => f.id === figureId);
+        if (!fig) throw new Error('No figure selected.');
+        const graphsById: Record<string, unknown> = {};
+        project.graphs.forEach((g) => {
+          graphsById[g.id] = resolveGraphWithData(g.id);
+        });
+        payload.figure = fig;
+        payload.graphsById = graphsById;
+        baseName = fig.name;
+      } else {
+        const resolved = resolveGraphWithData(graphId);
+        if (!resolved) throw new Error('No graph selected.');
+        payload.graph = resolved;
+        baseName = resolved.title || 'graph';
+      }
+
+      const res = await callEngine<{ format: string; byteSize: number; base64: string }>('/api/v1/export/graph', payload);
+      const mimeMap: Record<string, string> = {
+        svg: 'image/svg+xml',
+        pdf: 'application/pdf',
+        png: 'image/png',
+        jpeg: 'image/jpeg',
+        tiff: 'image/tiff',
+      };
+      const fileName = `${baseName.replace(/[^a-zA-Z0-9_-]/g, '_')}.${res.format}`;
+      const saved = await saveExportedBinary(fileName, res.base64, mimeMap[res.format] || 'application/octet-stream', res.format);
+      logConsole('success', `Exported ${res.format.toUpperCase()} (${(res.byteSize / 1024).toFixed(1)} KB) -> ${saved || fileName}`);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-window">
+        <div className="modal-header">
+          <h3 className="modal-title">Publication Export Engine (Vector & High-DPI)</h3>
+          <button className="icon-btn" onClick={onClose}><X size={16} /></button>
+        </div>
+        <div className="modal-body">
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div className="prop-row">
+              <label className="prop-label">Export Source</label>
+              <select className="select" value={targetKind} onChange={(e) => setTargetKind(e.target.value as 'graph' | 'figure')}>
+                <option value="graph">Single Graph</option>
+                <option value="figure" disabled={!project.figures.length}>Multi-Panel Figure</option>
+              </select>
+            </div>
+            {targetKind === 'graph' ? (
+              <div className="prop-row">
+                <label className="prop-label">Graph</label>
+                <select className="select" value={graphId} onChange={(e) => setGraphId(e.target.value)}>
+                  {project.graphs.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                </select>
+              </div>
+            ) : (
+              <div className="prop-row">
+                <label className="prop-label">Figure</label>
+                <select className="select" value={figureId} onChange={(e) => setFigureId(e.target.value)}>
+                  {project.figures.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </div>
+            )}
+            <div className="prop-row">
+              <label className="prop-label">Format</label>
+              <select className="select" value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
+                <option value="svg">SVG (Vector)</option>
+                <option value="pdf">PDF (Vector)</option>
+                <option value="png">PNG (High-DPI Raster)</option>
+                <option value="tiff">TIFF (Publication Raster)</option>
+                <option value="jpeg">JPEG</option>
+              </select>
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">DPI</label>
+              <input className="input mono" type="number" min={72} max={1200} value={dpi} onChange={(e) => setDpi(Number(e.target.value) || 300)} />
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">Width (inches)</label>
+              <input className="input mono" type="number" step="0.2" min={2} value={widthInches} onChange={(e) => setWidthInches(Number(e.target.value) || 7)} />
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">Height (inches)</label>
+              <input className="input mono" type="number" step="0.2" min={2} value={heightInches} onChange={(e) => setHeightInches(Number(e.target.value) || 4.8)} />
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">Font Scale</label>
+              <input className="input mono" type="number" step="0.1" min={0.6} max={2.0} value={fontScale} onChange={(e) => setFontScale(Number(e.target.value) || 1)} />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 18 }}>
+              <input type="checkbox" checked={transparent} onChange={(e) => setTransparent(e.target.checked)} />
+              <span>Transparent background</span>
+            </div>
+          </div>
+          {error && <div className="alert alert-error">{error}</div>}
+        </div>
+        <div className="modal-footer">
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy} onClick={runExport}>
+            <Download size={14} /> {busy ? 'Rendering...' : 'Export File'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { preferences, setPreferences, project, updateProject } = useAppStore();
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-window">
+        <div className="modal-header">
+          <h3 className="modal-title">GRAPHORA STUDIO Settings & Preferences</h3>
+          <button className="icon-btn" onClick={onClose}><X size={16} /></button>
+        </div>
+        <div className="modal-body">
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="prop-row">
+              <label className="prop-label">Interface Theme</label>
+              <select className="select" value={preferences.theme} onChange={(e) => setPreferences((p) => ({ ...p, theme: e.target.value as ThemeMode }))}>
+                <option value="light">Light Theme</option>
+                <option value="dark">Dark Theme</option>
+                <option value="system">Match System</option>
+              </select>
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">Default Export DPI</label>
+              <input className="input mono" type="number" value={preferences.exportDefaultDpi} onChange={(e) => setPreferences((p) => ({ ...p, exportDefaultDpi: Number(e.target.value) || 300 }))} />
+            </div>
+            <div className="prop-row">
+              <label className="prop-label">Autosave Interval (seconds)</label>
+              <input
+                className="input mono"
+                type="number"
+                min={10}
+                value={project.settings.autosaveIntervalSec}
+                onChange={(e) => updateProject((p) => ({ ...p, settings: { ...p.settings, autosaveIntervalSec: Math.max(10, Number(e.target.value) || 30) } }))}
+              />
+            </div>
+            <div className="prop-row-inline" style={{ paddingTop: 18 }}>
+              <label className="prop-label">Enable Autosave & Crash Recovery</label>
+              <input
+                type="checkbox"
+                checked={project.settings.autosaveEnabled}
+                onChange={(e) => updateProject((p) => ({ ...p, settings: { ...p.settings, autosaveEnabled: e.target.checked } }))}
+              />
+            </div>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button className="btn btn-primary" onClick={onClose}>Done</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const WelcomeModal: React.FC<{
+  onClose: () => void;
+  onImport: () => void;
+  onOpenFile: () => void;
+}> = ({ onClose, onImport, onOpenFile }) => {
+  const { newProject, loadSample } = useAppStore();
+  const samples: { id: SampleProjectId; title: string; desc: string }[] = [
+    { id: 'gaussian_laser_beam', title: 'Gaussian Laser Beam Knife-Edge', desc: '632.8 nm HeNe knife-edge scan ready for exact erf + |dP/dx| beam waist extraction.' },
+    { id: 'peak_spectroscopy', title: 'Multi-Peak Fluorescence Spectrum', desc: '3-peak optical emission spectrum on linear baseline for FWHM & area deconvolution.' },
+    { id: 'fft_vibration', title: 'FFT Vibration Time Series', desc: '500 Hz sampled multi-harmonic waveform (35 Hz & 110 Hz) for spectral analysis.' },
+    { id: 'anova_error_bars', title: 'Assay Calibration & 2D Thermal Field', desc: 'Error-bar linear calibration dataset paired with a 25×25 2D thermal hotspot matrix.' },
+  ];
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-window wide">
+        <div className="modal-header">
+          <h3 className="modal-title">Welcome to GRAPHORA STUDIO</h3>
+          <button className="icon-btn" onClick={onClose}><X size={16} /></button>
+        </div>
+        <div className="modal-body">
+          <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" onClick={() => { newProject(); onClose(); }}>
+              <FilePlus2 size={14} /> New Project
+            </button>
+            <button className="btn" onClick={() => { onClose(); onOpenFile(); }}>
+              <FolderOpen size={14} /> Open .graphora Project
+            </button>
+            <button className="btn" onClick={() => { onClose(); onImport(); }}>
+              Import CSV / XLSX / JSON Data
+            </button>
+          </div>
+
+          <h4 className="prop-group-title">Verified Scientific Sample Projects</h4>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            {samples.map((s) => (
+              <div
+                key={s.id}
+                style={{
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 6,
+                  padding: 12,
+                  background: 'var(--bg-panel)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 700, marginBottom: 4 }}>{s.title}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{s.desc}</div>
+                </div>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    loadSample(s.id);
+                    onClose();
+                  }}
+                >
+                  <BookOpen size={13} /> Load Sample Dataset
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button className="btn" onClick={onClose}>Continue to Workspace</button>
+        </div>
+      </div>
+    </div>
+  );
+};

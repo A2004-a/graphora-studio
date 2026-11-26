@@ -1,0 +1,334 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Circle, Minus, MousePointer, Ruler, Square } from 'lucide-react';
+import type { ImageDocument, ImageROI } from '../../types/project';
+import { createGraphTemplate } from '../../core/project/projectManager';
+import { callEngine } from '../../services/engineClient';
+import { useAppStore } from '../../store/useAppStore';
+
+interface Props {
+  imageDoc: ImageDocument;
+}
+
+export const ImageAnalysisView: React.FC<Props> = ({ imageDoc }) => {
+  const { updateProject, addWorkbook, addGraph, appendHistory, logConsole } = useAppStore();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const imgObjRef = useRef<HTMLImageElement | null>(null);
+  const [tool, setTool] = useState<'inspect' | 'line' | 'rectangle' | 'circle'>('rectangle');
+  const [drawing, setDrawing] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const [pixelProbe, setPixelProbe] = useState('');
+  const [roiResult, setRoiResult] = useState<Record<string, unknown> | null>(imageDoc.lastStats ?? null);
+  const [error, setError] = useState<string | null>(null);
+
+  const mutateImage = (fn: (im: ImageDocument) => ImageDocument) => {
+    updateProject((p) => ({
+      ...p,
+      images: p.images.map((i) => (i.id === imageDoc.id ? fn(i) : i)),
+    }));
+  };
+
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => {
+      imgObjRef.current = img;
+      drawCanvas();
+    };
+    img.src = imageDoc.previewDataUrl;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imageDoc.previewDataUrl]);
+
+  const drawCanvas = () => {
+    const canvas = canvasRef.current;
+    const img = imgObjRef.current;
+    if (!canvas || !img) return;
+    canvas.width = imageDoc.width;
+    canvas.height = imageDoc.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0);
+
+    for (const roi of imageDoc.rois) {
+      ctx.save();
+      ctx.strokeStyle = roi.color || '#38bdf8';
+      ctx.lineWidth = 2;
+      if (roi.type === 'rectangle' && roi.x !== undefined && roi.y !== undefined && roi.width && roi.height) {
+        ctx.strokeRect(roi.x, roi.y, roi.width, roi.height);
+      } else if (roi.type === 'circle' && roi.cx !== undefined && roi.cy !== undefined && roi.radius) {
+        ctx.beginPath();
+        ctx.arc(roi.cx, roi.cy, roi.radius, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (roi.type === 'line' && roi.x1 !== undefined && roi.y1 !== undefined && roi.x2 !== undefined && roi.y2 !== undefined) {
+        ctx.beginPath();
+        ctx.moveTo(roi.x1, roi.y1);
+        ctx.lineTo(roi.x2, roi.y2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (drawing) {
+      ctx.save();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 2;
+      if (tool === 'line') {
+        ctx.beginPath();
+        ctx.moveTo(drawing.x0, drawing.y0);
+        ctx.lineTo(drawing.x1, drawing.y1);
+        ctx.stroke();
+      } else if (tool === 'rectangle') {
+        ctx.strokeRect(
+          Math.min(drawing.x0, drawing.x1),
+          Math.min(drawing.y0, drawing.y1),
+          Math.abs(drawing.x1 - drawing.x0),
+          Math.abs(drawing.y1 - drawing.y0),
+        );
+      } else if (tool === 'circle') {
+        const r = Math.hypot(drawing.x1 - drawing.x0, drawing.y1 - drawing.y0);
+        ctx.beginPath();
+        ctx.arc(drawing.x0, drawing.y0, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  };
+
+  useEffect(() => {
+    drawCanvas();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imageDoc.rois, drawing]);
+
+  const toImgCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const scaleX = imageDoc.width / Math.max(rect.width, 1);
+    const scaleY = imageDoc.height / Math.max(rect.height, 1);
+    return {
+      x: Math.max(0, Math.min(imageDoc.width - 1, (e.clientX - rect.left) * scaleX)),
+      y: Math.max(0, Math.min(imageDoc.height - 1, (e.clientY - rect.top) * scaleY)),
+    };
+  };
+
+  const evaluateROI = async (roi: ImageROI) => {
+    setError(null);
+    try {
+      const res = await callEngine<Record<string, unknown>>('/api/v1/image/roi', {
+        base64: imageDoc.sourceBase64,
+        pixelsPerUnit: imageDoc.pixelsPerUnit,
+        unitName: imageDoc.unitName,
+        roi,
+      });
+      setRoiResult(res);
+      mutateImage((im) => ({ ...im, rois: [...im.rois.slice(-9), roi], lastStats: res }));
+      appendHistory({
+        operation: `Image ROI (${roi.type})`,
+        inputSummary: `${imageDoc.name} (${imageDoc.width}x${imageDoc.height})`,
+        parameters: { pixelsPerUnit: imageDoc.pixelsPerUnit, unitName: imageDoc.unitName },
+        method: 'Pillow + Calibrated ROI Engine',
+        resultSummary: `Mean=${Number(res.mean).toPrecision(5)}`,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const plotLineProfile = () => {
+    if (!roiResult || roiResult.roiType !== 'line') return;
+    const dist = (roiResult.distance as number[]) || [];
+    const intensity = (roiResult.intensity as number[]) || [];
+    const now = new Date().toISOString();
+    const wbId = `wb-${crypto.randomUUID().slice(0, 8)}`;
+    const wsId = `ws-${crypto.randomUUID().slice(0, 8)}`;
+    addWorkbook({
+      id: wbId,
+      name: `${imageDoc.name} Profile`,
+      activeSheetId: wsId,
+      createdAt: now,
+      updatedAt: now,
+      sheets: [
+        {
+          id: wsId,
+          name: 'Line Profile',
+          rowCount: dist.length,
+          defaultRowHeight: 26,
+          columns: [
+            { id: 'c-d', name: 'Distance', description: 'Calibrated line distance', units: imageDoc.unitName, role: 'X', dataType: 'float', width: 120, values: dist },
+            { id: 'c-i', name: 'Intensity', description: 'Pixel luminance', units: 'gray', role: 'Y', dataType: 'float', width: 120, values: intensity },
+          ],
+        },
+      ],
+    });
+    const g = createGraphTemplate(
+      `${imageDoc.name} Profile`,
+      `Intensity Line Profile — ${imageDoc.name}`,
+      'line',
+      'Distance',
+      imageDoc.unitName,
+      'Intensity',
+      'gray',
+    );
+    g.curves.push({
+      id: `c-${crypto.randomUUID().slice(0, 6)}`,
+      name: 'Line Profile',
+      layerId: g.layers[0].id,
+      chartType: 'line',
+      workbookId: wbId,
+      sheetId: wsId,
+      xColId: 'c-d',
+      yColId: 'c-i',
+      color: '#1d4ed8',
+      lineWidth: 2,
+      lineOpacity: 1,
+      linePattern: 'solid',
+      symbol: 'none',
+      symbolSize: 4,
+      symbolFill: '#1d4ed8',
+      symbolBorder: '#fff',
+      symbolOpacity: 1,
+      visible: true,
+      order: 0,
+      errorBar: { mode: 'none', capSize: 4, lineWidth: 1 },
+    });
+    addGraph(g);
+    logConsole('success', 'Created line profile workbook and graph.');
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '6px 10px',
+          borderBottom: '1px solid var(--border-subtle)',
+          background: 'var(--bg-panel)',
+          flexWrap: 'wrap',
+        }}
+      >
+        <button className={`btn ${tool === 'inspect' ? 'btn-primary' : ''}`} onClick={() => setTool('inspect')}>
+          <MousePointer size={13} /> Inspect Pixel
+        </button>
+        <button className={`btn ${tool === 'line' ? 'btn-primary' : ''}`} onClick={() => setTool('line')}>
+          <Minus size={13} /> Line Profile
+        </button>
+        <button className={`btn ${tool === 'rectangle' ? 'btn-primary' : ''}`} onClick={() => setTool('rectangle')}>
+          <Square size={13} /> Rect ROI
+        </button>
+        <button className={`btn ${tool === 'circle' ? 'btn-primary' : ''}`} onClick={() => setTool('circle')}>
+          <Circle size={13} /> Circle ROI
+        </button>
+
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 10 }}>
+          <Ruler size={13} />
+          <span>Scale:</span>
+          <input
+            className="input mono"
+            style={{ width: 65, height: 24 }}
+            type="number"
+            step="0.1"
+            value={imageDoc.pixelsPerUnit}
+            onChange={(e) => mutateImage((im) => ({ ...im, pixelsPerUnit: Math.max(0.0001, Number(e.target.value) || 1) }))}
+          />
+          <span>px /</span>
+          <input
+            className="input"
+            style={{ width: 55, height: 24 }}
+            value={imageDoc.unitName}
+            onChange={(e) => mutateImage((im) => ({ ...im, unitName: e.target.value || 'px' }))}
+          />
+        </div>
+
+        {roiResult?.roiType === 'line' && (
+          <button className="btn btn-primary" style={{ marginLeft: 'auto' }} onClick={plotLineProfile}>
+            Plot Line Profile
+          </button>
+        )}
+      </div>
+
+      {error && <div className="alert alert-error" style={{ margin: 8 }}>{error}</div>}
+
+      <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 290px', minHeight: 0 }}>
+        <div style={{ overflow: 'auto', padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-app)' }}>
+          <canvas
+            ref={canvasRef}
+            onMouseDown={(e) => {
+              if (tool === 'inspect') return;
+              const pt = toImgCoords(e);
+              setDrawing({ x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y });
+            }}
+            onMouseMove={(e) => {
+              const pt = toImgCoords(e);
+              const calX = (pt.x / imageDoc.pixelsPerUnit).toFixed(2);
+              const calY = (pt.y / imageDoc.pixelsPerUnit).toFixed(2);
+              setPixelProbe(`px=(${Math.round(pt.x)}, ${Math.round(pt.y)}) | ${calX}, ${calY} ${imageDoc.unitName}`);
+              if (drawing) {
+                setDrawing((d) => (d ? { ...d, x1: pt.x, y1: pt.y } : null));
+              }
+            }}
+            onMouseUp={() => {
+              if (!drawing) return;
+              const d = drawing;
+              setDrawing(null);
+              if (Math.hypot(d.x1 - d.x0, d.y1 - d.y0) < 3) return;
+              if (tool === 'line') {
+                evaluateROI({ id: `roi-${Date.now()}`, name: 'Line', type: 'line', color: '#38bdf8', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1 });
+              } else if (tool === 'rectangle') {
+                evaluateROI({
+                  id: `roi-${Date.now()}`,
+                  name: 'Rectangle',
+                  type: 'rectangle',
+                  color: '#22c55e',
+                  x: Math.min(d.x0, d.x1),
+                  y: Math.min(d.y0, d.y1),
+                  width: Math.abs(d.x1 - d.x0),
+                  height: Math.abs(d.y1 - d.y0),
+                });
+              } else if (tool === 'circle') {
+                evaluateROI({
+                  id: `roi-${Date.now()}`,
+                  name: 'Circle',
+                  type: 'circle',
+                  color: '#f59e0b',
+                  cx: d.x0,
+                  cy: d.y0,
+                  radius: Math.hypot(d.x1 - d.x0, d.y1 - d.y0),
+                });
+              }
+            }}
+            style={{ maxWidth: '100%', maxHeight: '100%', border: '1px solid var(--border-strong)', cursor: tool === 'inspect' ? 'crosshair' : 'crosshair' }}
+          />
+        </div>
+
+        <div style={{ borderLeft: '1px solid var(--border-subtle)', padding: 12, overflowY: 'auto', background: 'var(--bg-panel)' }}>
+          <h4 className="prop-group-title">Image Properties</h4>
+          <div className="mono" style={{ fontSize: 11.5, marginBottom: 12 }}>
+            <div>Dimensions: {imageDoc.width} × {imageDoc.height} px</div>
+            <div>Mode / Type: {imageDoc.mode} ({imageDoc.dtype})</div>
+            <div>Calibration: {imageDoc.pixelsPerUnit} px / {imageDoc.unitName}</div>
+            {pixelProbe && <div style={{ marginTop: 4, color: 'var(--accent)' }}>{pixelProbe}</div>}
+          </div>
+
+          <h4 className="prop-group-title">ROI Measurement</h4>
+          {!roiResult ? (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              Draw a Line Profile, Rectangle, or Circle ROI on the image to measure calibrated dimensions and intensity statistics.
+            </div>
+          ) : (
+            <table className="sci-table mono">
+              <tbody>
+                {Object.entries(roiResult)
+                  .filter(([k]) => !['distance', 'distancePx', 'intensity'].includes(k))
+                  .map(([k, v]) => (
+                    <tr key={k}>
+                      <th>{k}</th>
+                      <td>{typeof v === 'number' ? Number(v.toPrecision(6)) : String(v)}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

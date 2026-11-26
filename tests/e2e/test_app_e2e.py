@@ -1,0 +1,172 @@
+"""End-to-end integration test driving live GRAPHORA STUDIO UI + Python Scientific Kernel."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+ARTIFACT_DIR = ROOT / "test-results"
+
+
+def wait_for_http(url: str, timeout_s: float = 20.0) -> None:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2) as resp:
+                if resp.status == 200:
+                    return
+        except Exception:
+            time.sleep(0.3)
+    raise RuntimeError(f"Timed out waiting for {url}")
+
+
+def main() -> None:
+    ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "engine")
+
+    kernel_proc = subprocess.Popen(
+        [sys.executable, "-m", "graphora_engine.server", "--port", "8765"],
+        cwd=str(ROOT),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    vite_proc = subprocess.Popen(
+        ["cmd", "/c", "npm", "run", "dev", "--", "--host", "127.0.0.1"],
+        cwd=str(ROOT),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    try:
+        try:
+            wait_for_http("http://127.0.0.1:8765/api/v1/health", timeout_s=30)
+            wait_for_http("http://127.0.0.1:1420/", timeout_s=30)
+        except Exception:
+            if kernel_proc.poll() is not None:
+                print("Kernel stderr:", kernel_proc.stderr.read().decode(errors="replace"))
+            if vite_proc.poll() is not None:
+                print("Vite stderr:", vite_proc.stderr.read().decode(errors="replace"))
+            raise
+        print("Servers online: Kernel + Vite dev server")
+
+        console_errors: list[str] = []
+        page_errors: list[str] = []
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+            page.goto("http://127.0.0.1:1420/", wait_until="networkidle")
+            page.wait_for_timeout(800)
+
+            # 1. Verify boot title, Kernel Ready badge, and initial workbook
+            assert "GRAPHORA STUDIO" in page.title()
+            page.get_by_text("Kernel Ready").wait_for(timeout=8000)
+            page.screenshot(path=str(ARTIFACT_DIR / "01_initial_workspace.png"))
+
+            # 2. Load Sample: Gaussian Laser Beam Knife-Edge via Samples & Start modal
+            page.get_by_role("button", name="Samples & Start").click()
+            page.get_by_text("Gaussian Laser Beam Knife-Edge").wait_for()
+            page.get_by_role("button", name="Load Sample Dataset").first.click()
+            page.wait_for_timeout(600)
+            page.screenshot(path=str(ARTIFACT_DIR / "02_sample_beam_loaded.png"))
+
+            # 3. Switch to Analysis ribbon and run Knife-Edge Laser Beam Lab
+            page.get_by_role("button", name="Analysis", exact=True).click()
+            page.get_by_role("button", name="Knife-Edge Laser Lab").click()
+            page.get_by_role("button", name="Analyze Beam").click()
+            page.get_by_text("Integrated erf Model (Primary)").wait_for(timeout=10000)
+            # Verify beam radius ~ 1.25 mm computed accurately
+            import re
+            body_txt = page.locator(".modal-window").inner_text()
+            m = re.search(r"Beam Radius w \(1/e²\)\s+([0-9.]+)", body_txt)
+            assert m is not None, f"Could not find Beam Radius in modal: {body_txt}"
+            w_est = float(m.group(1))
+            assert 1.24 <= w_est <= 1.26, f"Expected beam radius ~1.25 mm, got {w_est}"
+            page.get_by_role("button", name="Plot Beam & Save Report").click()
+            page.wait_for_timeout(600)
+            page.screenshot(path=str(ARTIFACT_DIR / "03_knife_edge_plot.png"))
+
+            # 4. Run Nonlinear Gaussian Curve Fit on the Peak Spectroscopy sample
+            page.get_by_role("button", name="Home", exact=True).click()
+            page.get_by_role("button", name="Samples & Start").click()
+            page.get_by_role("button", name="Load Sample Dataset").nth(1).click()
+            page.wait_for_timeout(500)
+
+            page.get_by_role("button", name="Analysis", exact=True).click()
+            page.get_by_role("button", name="Peak Analysis").click()
+            page.get_by_role("button", name="Detect Peaks").click()
+            page.get_by_role("cell", name="505", exact=False).wait_for(timeout=10000)
+            page.get_by_role("button", name="Annotate & Save Report").click()
+            page.wait_for_timeout(500)
+
+            # 4b. Run Nonlinear Multi-Gaussian Curve Fit on the 3-peak spectrum
+            page.get_by_role("button", name="Analysis", exact=True).click()
+            page.get_by_role("button", name="Nonlinear Curve Fit").click()
+            page.get_by_label("Mathematical Model").select_option("multi_gaussian")
+            page.get_by_label("Number of Peaks").fill("3")
+            page.get_by_role("button", name="Execute Fit").click()
+            page.get_by_text("Converged: true").wait_for(timeout=10000)
+            fit_banner = page.locator(".modal-window .alert-info").inner_text()
+            r2_m = re.search(r"R²=([0-9.]+)", fit_banner)
+            assert r2_m is not None and float(r2_m.group(1)) > 0.96, f"Expected R² > 0.96 on 3-peak fit, got {fit_banner}"
+            page.get_by_role("button", name="Overlay on Graph & Save Report").click()
+            page.wait_for_timeout(500)
+
+            # 5. Open Figure Studio and add a panel
+            page.get_by_role("button", name="Tools", exact=True).click()
+            page.get_by_role("button", name="Figure Composition Studio").click()
+            page.get_by_role("button", name="Add Graph Panel").click()
+            page.get_by_role("button", name="Auto-Grid Layout").click()
+            page.screenshot(path=str(ARTIFACT_DIR / "04_figure_studio.png"))
+
+            # 6. Toggle Dark Theme and inspect UI
+            page.locator('button[title^="Theme:"]').click()
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(ARTIFACT_DIR / "05_dark_theme.png"))
+
+            # 7. Verify Import Wizard with pasted CSV data
+            page.get_by_role("button", name="Home", exact=True).click()
+            page.get_by_role("button", name="Import Data").click()
+            page.locator("textarea").fill("Time,Voltage\n0.0,1.0\n0.5,2.5\n1.0,4.0\n")
+            page.get_by_text("Detected: TXT").wait_for(timeout=8000)
+            page.get_by_role("button", name="Import Into New Workbook").click()
+            page.wait_for_timeout(500)
+            inspector_text = page.locator(".side-pane.right").inner_text()
+            wb_input_val = page.locator(".side-pane.right input").first.input_value()
+            assert "WORKBOOK" in inspector_text and wb_input_val == "pasted_data", (
+                f"Expected inspector synced to imported workbook, got: {inspector_text} / {wb_input_val}"
+            )
+            page.screenshot(path=str(ARTIFACT_DIR / "06_imported_workbook.png"))
+
+            browser.close()
+
+        assert not page_errors, f"Uncaught page errors: {page_errors}"
+        assert not console_errors, f"Browser console errors: {console_errors}"
+        print("E2E Playwright Suite PASSED cleanly (0 console errors, 0 page errors).")
+    finally:
+        vite_proc.terminate()
+        kernel_proc.terminate()
+        try:
+            vite_proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            vite_proc.kill()
+        try:
+            kernel_proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            kernel_proc.kill()
+
+
+if __name__ == "__main__":
+    main()
