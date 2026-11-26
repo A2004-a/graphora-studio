@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Play, X } from 'lucide-react';
 import { createGraphTemplate } from '../../core/project/projectManager';
 import { callEngine } from '../../services/engineClient';
@@ -13,6 +13,23 @@ function useSheetColumns() {
   const curSheet = curWb?.sheets.find((s) => s.id === sheetId) ?? curWb?.sheets[0];
   const [xColId, setXColId] = useState(curSheet?.columns.find((c) => c.role === 'X' || c.role === 'Time')?.id ?? curSheet?.columns[0]?.id ?? '');
   const [yColId, setYColId] = useState(curSheet?.columns.find((c) => c.role === 'Y')?.id ?? curSheet?.columns[1]?.id ?? '');
+
+  useEffect(() => {
+    if (curWb && !curWb.sheets.some((s) => s.id === sheetId)) {
+      setSheetId(curWb.activeSheetId ?? curWb.sheets[0]?.id ?? '');
+    }
+  }, [curWb, sheetId]);
+
+  useEffect(() => {
+    if (!curSheet) return;
+    if (!curSheet.columns.some((c) => c.id === xColId)) {
+      setXColId(curSheet.columns.find((c) => c.role === 'X' || c.role === 'Time')?.id ?? curSheet.columns[0]?.id ?? '');
+    }
+    if (!curSheet.columns.some((c) => c.id === yColId)) {
+      setYColId(curSheet.columns.find((c) => c.role === 'Y')?.id ?? curSheet.columns[1]?.id ?? curSheet.columns[0]?.id ?? '');
+    }
+  }, [curSheet, xColId, yColId]);
+
   return {
     project,
     wb: curWb,
@@ -385,22 +402,35 @@ export const MathTransformModal: React.FC<{ onClose: () => void }> = ({ onClose 
                 sheets: w.sheets.map((s) =>
                   s.id !== ctx.sheet!.id
                     ? s
-                    : {
-                        ...s,
-                        columns: [
-                          ...s.columns,
-                          {
-                            id: `col-${crypto.randomUUID().slice(0, 8)}`,
-                            name: derivedName,
-                            description: `Derived via ${operation} from ${ctx.yCol!.name}`,
-                            units: ctx.yCol!.units,
-                            role: 'Y',
-                            dataType: 'float',
-                            width: 135,
-                            values: res.y,
-                          },
-                        ],
-                      },
+                    : (() => {
+                        const nextRowCount = Math.max(s.rowCount, res.y.length);
+                        const paddedCols = s.columns.map((c) =>
+                          c.values.length < nextRowCount
+                            ? { ...c, values: [...c.values, ...Array(nextRowCount - c.values.length).fill(null)] }
+                            : c,
+                        );
+                        const paddedDerived =
+                          res.y.length < nextRowCount
+                            ? [...res.y, ...Array(nextRowCount - res.y.length).fill(null)]
+                            : res.y;
+                        return {
+                          ...s,
+                          rowCount: nextRowCount,
+                          columns: [
+                            ...paddedCols,
+                            {
+                              id: `col-${crypto.randomUUID().slice(0, 8)}`,
+                              name: derivedName,
+                              description: `Derived via ${operation} from ${ctx.yCol!.name}`,
+                              units: ctx.yCol!.units,
+                              role: 'Y',
+                              dataType: 'float',
+                              width: 135,
+                              values: paddedDerived,
+                            },
+                          ],
+                        };
+                      })(),
                 ),
               },
         ),

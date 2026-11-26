@@ -203,20 +203,30 @@ def _build_builtin_model(
         )
 
     if model_id == "multi_lorentzian":
+        from scipy import signal as sp_signal
+
         m = max(1, min(int(num_peaks), 8))
         y0 = float(np.percentile(y, 10))
-        centers = np.linspace(x_min + 0.15 * span_x, x_max - 0.15 * span_x, m)
-        w0 = max(span_x / (2.5 * m), 1e-6)
+        y_det = y - np.linspace(float(y[0]), float(y[-1]), y.size)
+        det_span = max(float(np.ptp(y_det)), 1e-9)
+        pk_idx, _ = sp_signal.find_peaks(y_det, prominence=0.05 * det_span, distance=max(2, y.size // (m * 4)))
+        if pk_idx.size >= m:
+            top_order = np.argsort(y_det[pk_idx])[::-1][:m]
+            chosen = np.sort(pk_idx[top_order])
+            centers = x[chosen]
+        else:
+            centers = np.linspace(x_min + 0.15 * span_x, x_max - 0.15 * span_x, m)
+        w0 = max(span_x / (5.0 * m), 1e-6)
         p0 = [y0]
         lb = [-np.inf]
         ub = [np.inf]
         names = ["y0"]
         for k in range(m):
             nearest_idx = int(np.argmin(np.abs(x - centers[k])))
-            amp_k = float(y[nearest_idx] - y0) * math.pi * w0 / 2.0
+            amp_k = max(float(y[nearest_idx] - y0) * math.pi * w0 / 2.0, 1e-3)
             p0.extend([amp_k, float(centers[k]), w0])
-            lb.extend([-np.inf, x_min - 0.5 * span_x, 1e-12])
-            ub.extend([np.inf, np.inf, span_x * 5.0])
+            lb.extend([0.0, x_min - 0.25 * span_x, 1e-12])
+            ub.extend([np.inf, x_max + 0.25 * span_x, span_x * 2.0])
             names.extend([f"A{k+1}", f"xc{k+1}", f"w{k+1}"])
 
         def multi_lor(xv: np.ndarray, *params: float) -> np.ndarray:

@@ -306,9 +306,13 @@ def export_workbook_data(payload: dict[str, Any]) -> dict[str, Any]:
                 for r_idx, v in enumerate(vals, start=1):
                     if v is None:
                         continue
-                    if isinstance(v, (int, float)) and not math.isfinite(float(v)):
-                        continue
-                    ws.write(r_idx, c_idx, v)
+                    if isinstance(v, bool):
+                        ws.write_boolean(r_idx, c_idx, v)
+                    elif isinstance(v, (int, float)):
+                        if math.isfinite(float(v)):
+                            ws.write_number(r_idx, c_idx, float(v))
+                    else:
+                        ws.write_string(r_idx, c_idx, str(v))
         wb.close()
         raw_bytes = bbuf.getvalue()
     else:

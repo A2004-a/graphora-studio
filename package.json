@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "engine": "python -m graphora_engine.server --port 8765",
+    "self-test": "npm run build && npm test && python engine/main.py --self-test",
+    "engine": "python engine/main.py --port 8765",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"

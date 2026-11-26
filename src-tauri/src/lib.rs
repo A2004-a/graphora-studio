@@ -35,6 +35,14 @@ fn resolve_engine_dir(app: &AppHandle) -> PathBuf {
             return candidate;
         }
     }
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors().take(6) {
+            let candidate = anc.join("engine");
+            if candidate.join("graphora_engine").exists() {
+                return candidate;
+            }
+        }
+    }
     let cwd_engine = PathBuf::from("engine");
     if cwd_engine.exists() {
         return cwd_engine;

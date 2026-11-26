@@ -150,6 +150,40 @@ def main() -> None:
             )
             page.screenshot(path=str(ARTIFACT_DIR / "06_imported_workbook.png"))
 
+            # 8. Verify Workbook Formula Bar & Undo/Redo
+            page.locator('input[aria-label="Formula bar"]').fill("=A1*10 + B1")
+            page.get_by_role("button", name="Apply Cell").click()
+            page.wait_for_timeout(200)
+            page.get_by_role("button", name="Undo (Ctrl+Z)").click()
+            page.wait_for_timeout(200)
+
+            # 9. Verify FFT Sample & Spectral Analysis
+            page.get_by_role("button", name="Home", exact=True).click()
+            page.get_by_role("button", name="Samples & Start").click()
+            page.get_by_role("button", name="Load Sample Dataset").nth(2).click()
+            page.wait_for_timeout(400)
+            page.get_by_role("button", name="Analysis", exact=True).click()
+            page.get_by_role("button", name="FFT & Spectrum").click()
+            page.get_by_role("button", name="Compute Spectrum").click()
+            page.get_by_text("Dominant Peak = 35").wait_for(timeout=10000)
+            page.get_by_role("button", name="Create Spectrum Worksheet & Plot").click()
+            page.wait_for_timeout(400)
+
+            # 10. Verify Matrix creation, Transpose & Heatmap plot
+            page.get_by_role("button", name="Matrix", exact=True).click()
+            page.get_by_role("button", name="New 2D Matrix").click()
+            page.get_by_role("button", name="Transpose").click()
+            page.wait_for_timeout(300)
+            page.get_by_role("button", name="Heatmap", exact=True).click()
+            page.wait_for_timeout(300)
+
+            # 11. Verify Statistics Modal (Descriptive Stats)
+            page.get_by_role("button", name="Statistics", exact=True).click()
+            page.get_by_role("button", name="Descriptive Stats").click()
+            page.get_by_role("button", name="Run Analysis & Save").click()
+            page.get_by_text("descriptive").first.wait_for(timeout=10000)
+            page.get_by_role("button", name="Close", exact=True).click()
+
             browser.close()
 
         assert not page_errors, f"Uncaught page errors: {page_errors}"
@@ -166,6 +200,9 @@ def main() -> None:
             kernel_proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             kernel_proc.kill()
+        if "--cleanup" in sys.argv and ARTIFACT_DIR.exists():
+            import shutil
+            shutil.rmtree(ARTIFACT_DIR, ignore_errors=True)
 
 
 if __name__ == "__main__":

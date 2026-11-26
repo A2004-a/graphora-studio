@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, Download, FilePlus2, FolderOpen, X } from 'lucide-react';
 import type { GraphType, ThemeMode } from '../../types/project';
 import type { SampleProjectId } from '../../core/project/sampleProjects';
@@ -26,6 +26,27 @@ export const PlotWizardModal: React.FC<{
   const [yErrColId, setYErrColId] = useState(curSheet?.columns.find((c) => c.role === 'Y Error')?.id ?? '');
   const [chartType, setChartType] = useState<GraphType>(initialChartType);
   const [title, setTitle] = useState('');
+
+  useEffect(() => {
+    if (curWb && !curWb.sheets.some((s) => s.id === sheetId)) {
+      setSheetId(curWb.activeSheetId ?? curWb.sheets[0]?.id ?? '');
+    }
+  }, [curWb, sheetId]);
+
+  useEffect(() => {
+    if (!curSheet) return;
+    if (!curSheet.columns.some((c) => c.id === xColId)) {
+      setXColId(curSheet.columns.find((c) => c.role === 'X')?.id ?? curSheet.columns[0]?.id ?? '');
+    }
+    const validYs = yColIds.filter((id) => curSheet.columns.some((c) => c.id === id));
+    if (!validYs.length) {
+      const ys = curSheet.columns.filter((c) => c.role === 'Y').map((c) => c.id);
+      setYColIds(ys.length ? [ys[0]] : curSheet.columns[1] ? [curSheet.columns[1].id] : []);
+    }
+    if (yErrColId && !curSheet.columns.some((c) => c.id === yErrColId)) {
+      setYErrColId(curSheet.columns.find((c) => c.role === 'Y Error')?.id ?? '');
+    }
+  }, [curSheet, xColId, yColIds, yErrColId]);
 
   const create = () => {
     if (!curWb || !curSheet || !yColIds.length) return;

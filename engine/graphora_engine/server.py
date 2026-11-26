@@ -100,12 +100,28 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self._send_json(code, body)
 
 
+def run_self_test() -> int:
+    """Execute built-in scientific kernel self-test across all analytical modules."""
+    import unittest
+    from pathlib import Path
+
+    tests_dir = Path(__file__).resolve().parents[1] / "tests"
+    suite = unittest.defaultTestLoader.discover(str(tests_dir))
+    runner = unittest.TextTestRunner(verbosity=2)
+    result = runner.run(suite)
+    return 0 if result.wasSuccessful() else 1
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Graphora Studio Scientific Kernel")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--stdio", action="store_true", help="Run single-shot JSON-RPC over stdin/stdout")
+    parser.add_argument("--self-test", action="store_true", help="Run full scientific engine self-test and exit")
     args = parser.parse_args()
+
+    if args.self_test:
+        sys.exit(run_self_test())
 
     if args.stdio:
         for line in sys.stdin:

@@ -952,10 +952,18 @@ export const GraphView: React.FC<Props> = ({ graph, onOpenFit, onOpenPeaks, onOp
     const my = e.clientY - rect.top;
 
     if (mx >= plotBox.left && mx <= plotBox.right && my >= plotBox.top && my <= plotBox.bottom) {
-      const fx = (mx - plotBox.left) / plotBox.width;
-      const fy = 1 - (my - plotBox.top) / plotBox.height;
-      const dataX = xDomain.min + fx * (xDomain.max - xDomain.min);
-      const dataY = yDomain.min + fy * (yDomain.max - yDomain.min);
+      let fx = (mx - plotBox.left) / plotBox.width;
+      let fy = 1 - (my - plotBox.top) / plotBox.height;
+      if (primaryXAxis.reversed) fx = 1 - fx;
+      if (primaryYAxis.reversed) fy = 1 - fy;
+      const dataX =
+        primaryXAxis.scale === 'log' && xDomain.min > 0 && xDomain.max > 0
+          ? Math.pow(10, Math.log10(xDomain.min) + fx * (Math.log10(xDomain.max) - Math.log10(xDomain.min)))
+          : xDomain.min + fx * (xDomain.max - xDomain.min);
+      const dataY =
+        primaryYAxis.scale === 'log' && yDomain.min > 0 && yDomain.max > 0
+          ? Math.pow(10, Math.log10(yDomain.min) + fy * (Math.log10(yDomain.max) - Math.log10(yDomain.min)))
+          : yDomain.min + fy * (yDomain.max - yDomain.min);
       setHoverReadout(`X: ${dataX.toPrecision(5)}  |  Y: ${dataY.toPrecision(5)}`);
     } else {
       setHoverReadout('');

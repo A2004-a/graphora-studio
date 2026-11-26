@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Play, X } from 'lucide-react';
 import { createGraphTemplate } from '../../core/project/projectManager';
 import { callEngine } from '../../services/engineClient';
@@ -76,6 +76,25 @@ export const FittingModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
   const [xColId, setXColId] = useState(defaultX);
   const [yColId, setYColId] = useState(defaultY);
   const [sigmaColId, setSigmaColId] = useState(defaultErr);
+
+  useEffect(() => {
+    if (wb && !wb.sheets.some((s) => s.id === sheetId)) {
+      setSheetId(wb.activeSheetId ?? wb.sheets[0]?.id ?? '');
+    }
+  }, [wb, sheetId]);
+
+  useEffect(() => {
+    if (!sheet) return;
+    if (!sheet.columns.some((c) => c.id === xColId)) {
+      setXColId(sheet.columns.find((c) => c.role === 'X' || c.role === 'Time')?.id ?? sheet.columns[0]?.id ?? '');
+    }
+    if (!sheet.columns.some((c) => c.id === yColId)) {
+      setYColId(sheet.columns.find((c) => c.role === 'Y')?.id ?? sheet.columns[1]?.id ?? sheet.columns[0]?.id ?? '');
+    }
+    if (sigmaColId && !sheet.columns.some((c) => c.id === sigmaColId)) {
+      setSigmaColId(sheet.columns.find((c) => c.role === 'Y Error' || c.role === 'Weight')?.id ?? '');
+    }
+  }, [sheet, xColId, yColId, sigmaColId]);
   const [model, setModel] = useState('gaussian');
   const [degree, setDegree] = useState(2);
   const [numPeaks, setNumPeaks] = useState(2);
