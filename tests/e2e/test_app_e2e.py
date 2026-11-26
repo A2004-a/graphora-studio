@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -13,13 +14,20 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACT_DIR = ROOT / "test-results"
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
 
 
 def wait_for_http(url: str, timeout_s: float = 20.0) -> None:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=2) as resp:
+            with _DIRECT_OPENER.open(url, timeout=2) as resp:
                 if resp.status == 200:
                     return
         except Exception:
@@ -29,11 +37,14 @@ def wait_for_http(url: str, timeout_s: float = 20.0) -> None:
 
 def main() -> None:
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+    kernel_port = _find_free_port()
+    vite_port = _find_free_port()
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "engine")
+    env["GRAPHORA_API_PORT"] = str(kernel_port)
 
     kernel_proc = subprocess.Popen(
-        [sys.executable, "-m", "graphora_engine.server", "--port", "8765"],
+        [sys.executable, "-m", "graphora_engine.server", "--port", str(kernel_port)],
         cwd=str(ROOT),
         env=env,
         stdout=subprocess.PIPE,
@@ -44,28 +55,29 @@ def main() -> None:
     vite_bin = ROOT / "node_modules" / "vite" / "bin" / "vite.js"
     node_exe = shutil.which("node")
     vite_cmd = (
-        [node_exe, str(vite_bin), "--host", "127.0.0.1"]
+        [node_exe, str(vite_bin), "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"]
         if vite_bin.exists() and node_exe
-        else ["cmd", "/c", "npm", "run", "dev", "--", "--host", "127.0.0.1"]
+        else ["cmd", "/c", "npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"]
     )
     vite_proc = subprocess.Popen(
         vite_cmd,
         cwd=str(ROOT),
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
 
     try:
         try:
-            wait_for_http("http://127.0.0.1:8765/api/v1/health", timeout_s=30)
-            wait_for_http("http://127.0.0.1:1420/", timeout_s=30)
+            wait_for_http(f"http://127.0.0.1:{kernel_port}/api/v1/health", timeout_s=30)
+            wait_for_http(f"http://127.0.0.1:{vite_port}/", timeout_s=30)
         except Exception:
             if kernel_proc.poll() is not None:
                 print("Kernel stderr:", kernel_proc.stderr.read().decode(errors="replace"))
             if vite_proc.poll() is not None:
                 print("Vite stderr:", vite_proc.stderr.read().decode(errors="replace"))
             raise
-        print("Servers online: Kernel + Vite dev server")
+        print(f"Servers online: Kernel :{kernel_port} + Vite :{vite_port}")
 
         console_errors: list[str] = []
         page_errors: list[str] = []
@@ -76,7 +88,7 @@ def main() -> None:
             page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
             page.on("pageerror", lambda err: page_errors.append(str(err)))
 
-            page.goto("http://127.0.0.1:1420/", wait_until="networkidle")
+            page.goto(f"http://127.0.0.1:{vite_port}/", wait_until="networkidle")
             page.wait_for_timeout(800)
 
             # 1. Verify boot title, Kernel Ready badge, and initial workbook
@@ -353,6 +365,29 @@ def main() -> None:
             page.keyboard.press("Enter")
             page.get_by_text("Experimental Research Lab Templates").wait_for(timeout=5000)
             page.get_by_role("button", name="Launch Experiment Workspace").first.click()
+            page.wait_for_timeout(400)
+
+            # 27. Verify Precision Graph Editor (Objects, Rulers, Grid, Snap) & Multi-Panel Figure Composer + EPS Preview
+            page.get_by_role("button", name="Plot", exact=True).click()
+            page.get_by_role("button", name="Line + Symbol", exact=True).click()
+            page.get_by_role("button", name="Objects", exact=True).click()
+            page.get_by_text("Graph Objects & Layers").wait_for(timeout=5000)
+            page.get_by_role("button", name="Rulers", exact=True).click()
+            page.get_by_role("button", name="Grid", exact=True).click()
+            page.get_by_role("button", name="Snap", exact=True).click()
+
+            page.get_by_role("button", name="Tools", exact=True).click()
+            page.get_by_role("button", name="Figure Composition Studio").click()
+            page.get_by_text("Figure Objects & Layers").wait_for(timeout=5000)
+            page.get_by_role("button", name="Add Graph Panel").click()
+            page.get_by_role("button", name="+ Shape").click()
+            page.get_by_role("button", name="Link Axes").click()
+            page.get_by_text("Opt-In Link Axes Across Panels:").wait_for(timeout=4000)
+            page.get_by_role("button", name="Export Multi-Panel Figure").click()
+            page.get_by_role("button", name="Preview Render").click()
+            page.locator('img[alt="Export Render Preview"]').wait_for(timeout=12000)
+            page.locator(".modal-window select").nth(3).select_option("eps")
+            page.get_by_role("button", name="Export File").click()
             page.wait_for_timeout(400)
 
             browser.close()

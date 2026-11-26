@@ -304,6 +304,7 @@ export function buildExportableGraph(g: GraphDocument, project: GraphoraProject)
       const zCol = c.zColId ? sh?.columns.find((col) => col.id === c.zColId) : undefined;
       const xErrCol = c.xErrColId ? sh?.columns.find((col) => col.id === c.xErrColId) : undefined;
       const yErrCol = c.yErrColId ? sh?.columns.find((col) => col.id === c.yErrColId) : undefined;
+      const yErrLowCol = c.yErrLowColId ? sh?.columns.find((col) => col.id === c.yErrLowColId) : undefined;
       const masked = new Set([...(xCol?.maskedRows ?? []), ...(yCol?.maskedRows ?? [])]);
       const keep = (vals: unknown[] | undefined) =>
         vals ? vals.filter((_, idx) => !masked.has(idx)) : [];
@@ -315,6 +316,7 @@ export function buildExportableGraph(g: GraphDocument, project: GraphoraProject)
         z: zCol ? keep(zCol.values) : undefined,
         xError: xErrCol ? keep(xErrCol.values) : undefined,
         yError: yErrCol ? keep(yErrCol.values) : undefined,
+        yErrorLow: yErrLowCol ? keep(yErrLowCol.values) : undefined,
       };
     }),
   };

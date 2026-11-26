@@ -1,0 +1,22 @@
+# GRAPHORA STUDIO — Graph Editor & Vector Figure System Roadmap
+
+Executed sequentially and verified cleanly on top of baseline commit `286818a`.
+
+## Milestone A — Data Model, Geometry & Precision Engine [COMPLETED]
+- [x] Extended [src/types/project.ts](file:///c:/Users/amiyo%20garai/graphora%20studio/src/types/project.ts) schemas (`AxisConfig` formatting/ticks/colors/prefix/suffix/thousands/lock, `CurveSeries` fills/markers/customDash/cap/join/asymmetric errors, `GraphAnnotation` `line`/`bracket`/`ellipse`/`polygon`/`callout`/rotation/opacity/group/layer, `GraphLayer` visibility/lock/isolate/opacity, `GraphStyle` extended `legendConfig` & `colorbar`, `FigureDocument` `physicalWidth`/`physicalHeight`/DPI/units/rulers/guides/grid/layers/groups/linkedAxes, `FigureItem` transformations/panel borders/shapes/scalebar/colorbar).
+- [x] Created [src/core/graph/editorEngine.ts](file:///c:/Users/amiyo%20garai/graphora%20studio/src/core/graph/editorEngine.ts) (`convertLength`, `parseRichSciText`, `drawRichSciText`, `computeGroupBounds`, `alignBoxes`, `distributeBoxes`, `computeSnapPosition`, `reorderZOrder`) and [src/core/graph/stylePresets.ts](file:///c:/Users/amiyo%20garai/graphora%20studio/src/core/graph/stylePresets.ts) (`SCIENTIFIC_PALETTES`, `FIGURE_DIMENSION_PRESETS`, `computeContrastRatio`, `hexToHslString`).
+
+## Milestone B — Graph Editor Workspace, Object Explorer, Layers & Selection [COMPLETED]
+- [x] Built [PrecisionRulers.tsx](file:///c:/Users/amiyo%20garai/graphora%20studio/src/components/graph/PrecisionRulers.tsx), [GraphObjectPanel.tsx](file:///c:/Users/amiyo%20garai/graphora%20studio/src/components/graph/GraphObjectPanel.tsx), and [GraphContextMenu.tsx](file:///c:/Users/amiyo%20garai/graphora%20studio/src/components/graph/GraphContextMenu.tsx).
+- [x] Upgraded [GraphView.tsx](file:///c:/Users/amiyo%20garai/graphora%20studio/src/components/graph/GraphView.tsx): collapsible Object & Layer drawer, H/V unit rulers (`px`/`in`/`cm`/`mm`), click-to-add draggable guides, grid & smart snap overlay, interactive annotation drag/snap, arrow-key micro-nudging, Delete key, right-click `GraphContextMenu`, rich sci-text rendering, `star`/`hexagon` symbols, fill-to-baseline, asymmetric error bars, axis prefix/suffix/thousands/tick-direction/colors, Legend styling, and Color Bar rendering.
+
+## Milestone C — Vector Multi-Panel Figure Composer & Linked Axes [COMPLETED]
+- [x] Upgraded [FigureStudioView.tsx](file:///c:/Users/amiyo%20garai/graphora%20studio/src/components/figure/FigureStudioView.tsx): collapsible Object Explorer & Layers panel, physical dimensions + DPI + aspect lock + Journal presets, `1x1` to `3x3` panel layout templates, panel background/borders, `Shift+Click` & marquee multi-selection, 8-handle interactive resize, Align & Distribute toolbar, Grouping/Ungrouping & z-order, Shapes (`rect`, `circle`, `ellipse`, `line`, `arrow`, `bracket`, `scalebar`, `colorbar`), and Opt-in Linked Axis groups (`X`/`Y`/`Both`) with range/label sync.
+
+## Milestone D — Publication Design Inspector, EPS Export & Print Preview [COMPLETED]
+- [x] Upgraded [PropertiesInspector.tsx](file:///c:/Users/amiyo%20garai/graphora%20studio/src/components/layout/PropertiesInspector.tsx) with Journal Palettes + WCAG contrast badge, Legend & ColorBar editors, Extended Axis/Curve/Error/Fill/Annotation editors, and Figure Studio canvas/item property controls.
+- [x] Upgraded [exporter.py](file:///c:/Users/amiyo%20garai/graphora%20studio/engine/graphora_engine/exporter.py) and [WorkspaceModals.tsx](file:///c:/Users/amiyo%20garai/graphora%20studio/src/components/modals/WorkspaceModals.tsx) with EPS vector export, CSS `rgba()`/`rgb()` color conversion, single-panel crop isolation, Live Render Preview, Print Layout (`window.print()`), and full Matplotlib figure item parity.
+
+## Milestone E — Verification, Cleanup & Final Docs [COMPLETED]
+- [x] Added Vitest unit tests ([editorEngine.test.ts](file:///c:/Users/amiyo%20garai/graphora%20studio/src/core/graph/editorEngine.test.ts)), Matplotlib EPS/asymmetric-error/colorbar/bordered-figure tests ([test_advanced_scientific_engines.py](file:///c:/Users/amiyo%20garai/graphora%20studio/engine/tests/test_advanced_scientific_engines.py)), and Playwright Step 27 E2E checks ([test_app_e2e.py](file:///c:/Users/amiyo%20garai/graphora%20studio/tests/e2e/test_app_e2e.py)).
+- [x] Verified clean `tsc`, `vite build`, Vitest, Python engine suite, Rust `clippy`/`check`, isolated `launch_graphora.py --self-test`, and 27-step Playwright E2E run.

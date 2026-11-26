@@ -284,7 +284,7 @@ class AdvancedEnginesTests(unittest.TestCase):
         px = np.linspace(-3, 3, 40)
         pow_x = 0.1 + 5.0 * (1.0 + np.array([math.erf(math.sqrt(2) * v / 0.8) for v in px]))
         pow_y = 0.1 + 5.0 * (1.0 + np.array([math.erf(math.sqrt(2) * v / 1.6) for v in px]))
-        ke_dual = analyze_knife_edge_beam({"positions": px.tolist(), "powers": pow_x.tolist(), "positionY": px.tolist(), "powerY": pow_y.tolist()})
+        ke_dual = analyze_knife_edge_beam({"position": px.tolist(), "power": pow_x.tolist(), "positionY": px.tolist(), "powerY": pow_y.tolist()})
         self.assertAlmostEqual(ke_dual["dualAxis"]["ellipticity"], 0.5, delta=0.03)
         self.assertEqual(len(ke_dual["dualAxis"]["reconstructed2DMatrix"]), 24)
 
@@ -330,6 +330,91 @@ class AdvancedEnginesTests(unittest.TestCase):
                 },
             })
             self.assertIn("<svg", base64.b64decode(g_svg["base64"]).decode("utf-8"))
+
+        # 8. Publication EPS export, asymmetric error bars, colorbar, rich text, fillTo & bordered Figure Studio export
+        eps_res = export_graph_or_figure({
+            "format": "eps",
+            "widthInches": 5.5,
+            "heightInches": 4.0,
+            "graph": {
+                "title": "Decay \\alpha_1^2",
+                "chartType": "line_symbol",
+                "style": {
+                    "fontSize": 11,
+                    "titleFontSize": 14,
+                    "titleColor": "#0f172a",
+                    "showLegend": True,
+                    "legendConfig": {"title": "Samples", "columns": 1, "borderWidth": 1},
+                    "colorbar": {"enabled": True, "title": "Temp (K)", "cmap": "viridis", "vmin": 100, "vmax": 400},
+                },
+                "xAxis": {"title": "Voltage", "prefix": "$", "suffix": "V", "thousandsSep": True, "tickDirection": "both", "axisColor": "#334155"},
+                "yAxis": {"title": "Current", "tickFormat": "fixed", "tickDecimals": 2},
+                "curves": [
+                    {
+                        "name": "Run 1",
+                        "x": [1, 2, 3, 4],
+                        "y": [10.0, 20.0, 15.0, 30.0],
+                        "yError": [1.5, 2.0, 1.0, 3.0],
+                        "yErrorLow": [0.5, 0.8, 2.0, 1.0],
+                        "symbol": "star",
+                        "fillTo": "zero",
+                        "fillColor": "#2563eb",
+                        "fillOpacity": 0.2,
+                        "color": "#1d4ed8",
+                    },
+                    {
+                        "name": "Run 2",
+                        "x": [1, 2, 3, 4],
+                        "y": [8.0, 16.0, 19.0, 24.0],
+                        "symbol": "hexagon",
+                        "color": "#dc2626",
+                    },
+                ],
+                "annotations": [
+                    {"type": "callout", "text": "Peak \\lambda", "x": 2.0, "y": 20.0, "color": "#0f172a"},
+                    {"type": "ellipse", "x": 1.5, "y": 15.0, "x2": 2.5, "y2": 25.0, "color": "#059669"},
+                ],
+            },
+        })
+        eps_text = base64.b64decode(eps_res["base64"]).decode("latin-1")
+        self.assertIn("%!PS-Adobe", eps_text)
+
+        fig_svg = export_graph_or_figure({
+            "format": "svg",
+            "widthInches": 8.0,
+            "heightInches": 6.0,
+            "figure": {
+                "width": 1000,
+                "height": 700,
+                "backgroundColor": "#ffffff",
+                "items": [
+                    {
+                        "id": "p1",
+                        "type": "graph",
+                        "graphId": "g1",
+                        "x": 30,
+                        "y": 30,
+                        "width": 440,
+                        "height": 300,
+                        "zIndex": 1,
+                        "panelBackground": "#f8fafc",
+                        "borderColor": "#94a3b8",
+                        "borderWidth": 1.2,
+                    },
+                    {"id": "l1", "type": "label", "text": "A", "x": 36, "y": 34, "width": 30, "height": 20, "zIndex": 2},
+                    {"id": "r1", "type": "rect", "x": 45, "y": 45, "width": 120, "height": 60, "color": "#0f172a", "fillColor": "rgba(37, 99, 235, 0.12)", "zIndex": 3},
+                    {"id": "sb1", "type": "scalebar", "x": 80, "y": 600, "width": 120, "height": 24, "scaleLength": 50, "scaleUnits": "µm", "zIndex": 4},
+                ],
+            },
+            "graphsById": {
+                "g1": {
+                    "title": "Panel A",
+                    "chartType": "line",
+                    "curves": [{"name": "S", "x": [0, 1, 2], "y": [1, 3, 2], "color": "#0072B2"}],
+                }
+            },
+        })
+        self.assertIn("<svg", base64.b64decode(fig_svg["base64"]).decode("utf-8"))
 
 
 if __name__ == "__main__":

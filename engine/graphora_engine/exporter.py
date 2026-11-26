@@ -29,6 +29,8 @@ _MARKER_MAP = {
     "diamond": "D",
     "cross": "x",
     "plus": "+",
+    "star": "*",
+    "hexagon": "h",
     "none": "",
 }
 
@@ -43,9 +45,71 @@ _LINE_STYLE_MAP = {
 
 _COLORMAP_MAP = {
     "viridis": "viridis",
+    "plasma": "plasma",
+    "inferno": "inferno",
     "coolwarm": "coolwarm",
     "grayscale": "gray",
 }
+
+_TEX_GLYPHS = {
+    "\\alpha": "α",
+    "\\beta": "β",
+    "\\gamma": "γ",
+    "\\delta": "δ",
+    "\\epsilon": "ε",
+    "\\theta": "θ",
+    "\\lambda": "λ",
+    "\\mu": "µ",
+    "\\sigma": "σ",
+    "\\omega": "ω",
+    "\\Delta": "Δ",
+    "\\Sigma": "Σ",
+    "\\Omega": "Ω",
+    "\\pm": "±",
+    "\\deg": "°",
+    "\\circ": "°",
+    "\\rightarrow": "→",
+    "\\leq": "≤",
+    "\\geq": "≥",
+    "\\approx": "≈",
+    "\\infty": "∞",
+}
+
+
+def _sci_text(text: Any) -> str:
+    """Convert scientific TeX macro shortcuts cleanly into export-safe strings."""
+    s = str(text or "")
+    for macro, glyph in _TEX_GLYPHS.items():
+        s = s.replace(macro, glyph)
+    return s
+
+
+def _mpl_color(val: Any, fallback: str = "#0f172a") -> Any:
+    """Convert CSS hex, rgb(), or rgba() strings into Matplotlib-compatible colors."""
+    if not val:
+        return fallback
+    s = str(val).strip()
+    if s == "none":
+        return "none"
+    low = s.lower()
+    if low.startswith("rgba(") and s.endswith(")"):
+        parts = [p.strip() for p in s[5:-1].split(",")]
+        if len(parts) == 4:
+            try:
+                r, g, b = float(parts[0]) / 255.0, float(parts[1]) / 255.0, float(parts[2]) / 255.0
+                a = max(0.0, min(1.0, float(parts[3])))
+                return (max(0.0, min(1.0, r)), max(0.0, min(1.0, g)), max(0.0, min(1.0, b)), a)
+            except ValueError:
+                return fallback
+    if low.startswith("rgb(") and s.endswith(")"):
+        parts = [p.strip() for p in s[4:-1].split(",")]
+        if len(parts) == 3:
+            try:
+                r, g, b = float(parts[0]) / 255.0, float(parts[1]) / 255.0, float(parts[2]) / 255.0
+                return (max(0.0, min(1.0, r)), max(0.0, min(1.0, g)), max(0.0, min(1.0, b)))
+            except ValueError:
+                return fallback
+    return s
 
 
 def get_subplot_projection(graph: dict[str, Any]) -> str | None:
@@ -102,18 +166,20 @@ def _draw_graph_into_ax(
 
     curves = [c for c in (graph.get("curves") or []) if c.get("visible", True)]
 
-    def _clean_pairs(curve: dict[str, Any]) -> tuple[list[Any], np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+    def _clean_pairs(curve: dict[str, Any]) -> tuple[list[Any], np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
         x_raw = curve.get("x") or []
         y_raw = curve.get("y") or []
         z_raw = curve.get("z")
         xe_raw = curve.get("xError")
         ye_raw = curve.get("yError")
+        ye_low_raw = curve.get("yErrorLow")
         x_lbls: list[Any] = []
         xs_list: list[float] = []
         ys_list: list[float] = []
         zs_list: list[float] = []
         xe_list: list[float] = []
         ye_list: list[float] = []
+        ye_low_list: list[float] = []
         for idx, (xv, yv) in enumerate(zip(x_raw, y_raw)):
             try:
                 fy = float(yv)
@@ -145,6 +211,11 @@ def _draw_graph_into_ax(
                     ye_list.append(abs(float(ye_raw[idx] or 0.0)))
                 except (TypeError, ValueError):
                     ye_list.append(0.0)
+            if ye_low_raw and idx < len(ye_low_raw):
+                try:
+                    ye_low_list.append(abs(float(ye_low_raw[idx] or 0.0)))
+                except (TypeError, ValueError):
+                    ye_low_list.append(0.0)
         return (
             x_lbls,
             np.asarray(xs_list, dtype=np.float64),
@@ -152,27 +223,28 @@ def _draw_graph_into_ax(
             np.asarray(zs_list, dtype=np.float64) if zs_list and len(zs_list) == len(ys_list) else None,
             np.asarray(xe_list, dtype=np.float64) if xe_list and len(xe_list) == len(ys_list) else None,
             np.asarray(ye_list, dtype=np.float64) if ye_list and len(ye_list) == len(ys_list) else None,
+            np.asarray(ye_low_list, dtype=np.float64) if ye_low_list and len(ye_low_list) == len(ys_list) else None,
         )
 
     # Specialized global chart types (3D, Polar/Radar, Pie/Doughnut, Ternary, Spectrogram, Box/Violin)
     if chart_global in {"scatter3d", "line3d"}:
         for curve in curves:
-            _, xs, ys, zs, _, _ = _clean_pairs(curve)
+            _, xs, ys, zs, _, _, _ = _clean_pairs(curve)
             if xs.size == 0:
                 continue
             z_vals = zs if zs is not None else np.arange(xs.size, dtype=np.float64)
             color = curve.get("color") or "#1d4ed8"
-            label = curve.get("name") or "Series"
+            label = curve.get("legendLabel") or curve.get("name") or "Series"
             if chart_global == "line3d":
                 ax.plot(xs, ys, z_vals, color=color, linewidth=float(curve.get("lineWidth") or 1.8), label=label)
             else:
                 ax.scatter(xs, ys, z_vals, color=color, s=float(curve.get("symbolSize") or 5) ** 2, label=label)
         view3d = graph.get("view3d") or {}
         ax.view_init(elev=float(view3d.get("pitch", 28)), azim=float(view3d.get("yaw", 38)))
-        ax.set_xlabel(str(x_axis.get("title") or "X"), fontsize=base_fs)
-        ax.set_ylabel(str(y_axis.get("title") or "Y"), fontsize=base_fs)
+        ax.set_xlabel(_sci_text(x_axis.get("title") or "X"), fontsize=base_fs)
+        ax.set_ylabel(_sci_text(y_axis.get("title") or "Y"), fontsize=base_fs)
         if graph.get("title"):
-            ax.set_title(str(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
+            ax.set_title(_sci_text(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
         if style.get("showLegend", True) and curves:
             ax.legend(fontsize=base_fs * 0.85)
         return
@@ -180,7 +252,7 @@ def _draw_graph_into_ax(
     if chart_global in {"polar", "radar", "rose"}:
         if chart_global == "rose":
             for curve in curves:
-                _, xs, ys, _, _, _ = _clean_pairs(curve)
+                _, xs, ys, _, _, _, _ = _clean_pairs(curve)
                 if xs.size == 0:
                     continue
                 is_rad = float(np.nanmax(np.abs(xs))) <= (2 * np.pi + 0.15)
@@ -189,15 +261,15 @@ def _draw_graph_into_ax(
                 hist, edges = np.histogram(rad, bins=n_bins, range=(0.0, 2 * np.pi), weights=np.maximum(ys, 0.0))
                 centers = 0.5 * (edges[:-1] + edges[1:])
                 color = curve.get("color") or "#1d4ed8"
-                ax.bar(centers, hist, width=(2 * np.pi / n_bins) * 0.88, color=color, alpha=0.6, edgecolor=color, label=curve.get("name") or "Series")
+                ax.bar(centers, hist, width=(2 * np.pi / n_bins) * 0.88, color=color, alpha=0.6, edgecolor=color, label=curve.get("legendLabel") or curve.get("name") or "Series")
         else:
             for curve in curves:
-                _, xs, ys, _, _, _ = _clean_pairs(curve)
+                _, xs, ys, _, _, _, _ = _clean_pairs(curve)
                 if ys.size == 0:
                     continue
                 color = curve.get("color") or "#1d4ed8"
                 lw = float(curve.get("lineWidth") or 1.8)
-                label = curve.get("name") or "Series"
+                label = curve.get("legendLabel") or curve.get("name") or "Series"
                 if chart_global == "radar":
                     thetas = np.linspace(0, 2 * np.pi, ys.size, endpoint=False)
                     ax.plot(np.append(thetas, thetas[0]), np.append(np.abs(ys), abs(ys[0])), color=color, linewidth=lw, label=label)
@@ -205,28 +277,28 @@ def _draw_graph_into_ax(
                 else:
                     ax.plot(np.deg2rad(xs), np.abs(ys), color=color, linewidth=lw, label=label)
         if graph.get("title"):
-            ax.set_title(str(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=12)
+            ax.set_title(_sci_text(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=12)
         if style.get("showLegend", True) and curves:
             ax.legend(fontsize=base_fs * 0.85, loc="upper right")
         return
 
     if chart_global in {"pie", "doughnut"}:
         if curves:
-            x_lbls, _, ys, _, _, _ = _clean_pairs(curves[0])
+            x_lbls, _, ys, _, _, _, _ = _clean_pairs(curves[0])
             vals = np.maximum(ys, 0.0)
             if vals.size and np.sum(vals) > 0:
                 wedge = {"width": 0.45, "edgecolor": "white", "linewidth": 2} if chart_global == "doughnut" else {"edgecolor": "white", "linewidth": 2}
                 ax.pie(vals, labels=[str(x) for x in x_lbls], autopct="%1.1f%%", startangle=90, wedgeprops=wedge)
         ax.set_aspect("equal")
         if graph.get("title"):
-            ax.set_title(str(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
+            ax.set_title(_sci_text(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
         return
 
     if chart_global == "ternary":
         tri = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, math.sqrt(3.0) / 2.0], [0.0, 0.0]])
         ax.plot(tri[:, 0], tri[:, 1], color="#334155", linewidth=1.3)
         for curve in curves:
-            _, xs, ys, zs, _, _ = _clean_pairs(curve)
+            _, xs, ys, zs, _, _, _ = _clean_pairs(curve)
             if xs.size == 0:
                 continue
             c_vals = zs if zs is not None else np.zeros_like(xs)
@@ -238,11 +310,11 @@ def _draw_graph_into_ax(
         ax.set_aspect("equal")
         ax.axis("off")
         if graph.get("title"):
-            ax.set_title(str(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
+            ax.set_title(_sci_text(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
         return
 
     if chart_global == "spectrogram" and curves:
-        _, xs, ys, _, _, _ = _clean_pairs(curves[0])
+        _, xs, ys, _, _, _, _ = _clean_pairs(curves[0])
         if ys.size >= 8:
             nperseg = min(64, max(8, ys.size // 4))
             dx = float(np.median(np.diff(np.sort(xs)))) if xs.size > 1 else 1.0
@@ -250,10 +322,10 @@ def _draw_graph_into_ax(
             f_arr, t_arr, sxx = sp_signal.spectrogram(ys, fs=fs, nperseg=nperseg, noverlap=nperseg // 2)
             mesh = ax.pcolormesh(t_arr, f_arr, 10.0 * np.log10(np.maximum(sxx, 1e-18)), shading="auto", cmap="viridis")
             fig.colorbar(mesh, ax=ax, label="dB", pad=0.04)
-        ax.set_xlabel(str(x_axis.get("title") or "Time"), fontsize=base_fs)
+        ax.set_xlabel(_sci_text(x_axis.get("title") or "Time"), fontsize=base_fs)
         ax.set_ylabel("Frequency (Hz)", fontsize=base_fs)
         if graph.get("title"):
-            ax.set_title(str(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
+            ax.set_title(_sci_text(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
         return
 
     if chart_global in {"box", "violin"}:
@@ -261,7 +333,7 @@ def _draw_graph_into_ax(
         labels = []
         colors = []
         for curve in curves:
-            _, _, ys, _, _, _ = _clean_pairs(curve)
+            _, _, ys, _, _, _, _ = _clean_pairs(curve)
             if ys.size:
                 data_cols.append(ys)
                 labels.append(curve.get("name") or "Series")
@@ -279,9 +351,9 @@ def _draw_graph_into_ax(
                     body.set_alpha(0.45)
                 ax.set_xticks(np.arange(1, len(labels) + 1))
                 ax.set_xticklabels(labels)
-        ax.set_ylabel(str(y_axis.get("title") or "Value"), fontsize=base_fs)
+        ax.set_ylabel(_sci_text(y_axis.get("title") or "Value"), fontsize=base_fs)
         if graph.get("title"):
-            ax.set_title(str(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
+            ax.set_title(_sci_text(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
         ax.grid(True, axis="y", linestyle="--", linewidth=0.6, alpha=0.35)
         return
 
@@ -297,7 +369,7 @@ def _draw_graph_into_ax(
     grouped_curves = [c for c in curves if (c.get("chartType") or chart_global).lower() == "grouped_bar"]
 
     for c_idx, curve in enumerate(curves):
-        x_lbls, xs, ys, zs, xerr, yerr = _clean_pairs(curve)
+        x_lbls, xs, ys, zs, xerr, yerr, yerr_low = _clean_pairs(curve)
         if ys.size == 0:
             continue
 
@@ -311,7 +383,7 @@ def _draw_graph_into_ax(
         ls = _LINE_STYLE_MAP.get(curve.get("linePattern") or "solid", "-")
         marker = _MARKER_MAP.get(curve.get("symbol") or ("o" if "scatter" in chart_type or "symbol" in chart_type else "none"), "o")
         ms = float(curve.get("symbolSize") or 5.5)
-        label = curve.get("name") or "Series"
+        label = "_nolegend_" if curve.get("showInLegend") is False else _sci_text(curve.get("legendLabel") or curve.get("name") or "Series")
 
         if chart_type == "stacked_bar":
             idx = np.arange(ys.size)
@@ -494,46 +566,73 @@ def _draw_graph_into_ax(
             continue
 
         if chart_type == "scatter":
-            target_ax.scatter(xs, ys, color=color, s=ms ** 2, marker=marker or "o", alpha=alpha, label=label, zorder=3)
-            if yerr is not None or xerr is not None:
-                target_ax.errorbar(xs, ys, yerr=yerr, xerr=xerr, fmt="none", ecolor=color, elinewidth=1.1, capsize=3, alpha=alpha)
+            sym_step = max(1, int(curve.get("symbolSpacing") or 1))
+            target_ax.scatter(
+                xs[::sym_step],
+                ys[::sym_step],
+                color=curve.get("symbolFill") or color,
+                edgecolors=curve.get("symbolBorder") or "white",
+                linewidths=float(curve.get("symbolBorderWidth") or 0.9),
+                s=ms ** 2,
+                marker=marker or "o",
+                alpha=alpha,
+                label=label,
+                zorder=3,
+            )
+            if yerr is not None or xerr is not None or yerr_low is not None:
+                eff_yerr = [yerr_low, yerr] if (yerr is not None and yerr_low is not None) else (yerr if yerr is not None else yerr_low)
+                target_ax.errorbar(xs, ys, yerr=eff_yerr, xerr=xerr, fmt="none", ecolor=color, elinewidth=1.1, capsize=3, alpha=alpha)
         elif chart_type == "area":
             target_ax.plot(xs, ys, color=color, linewidth=lw, linestyle=ls, alpha=alpha, label=label)
-            target_ax.fill_between(xs, ys, color=color, alpha=min(alpha * 0.25, 0.5))
+            fill_col = curve.get("fillColor") or color
+            fill_alpha = float(curve.get("fillOpacity") or min(alpha * 0.25, 0.5))
+            target_ax.fill_between(xs, ys, float(curve.get("fillValue") or 0.0) if curve.get("fillTo") == "value" else 0.0, color=fill_col, alpha=fill_alpha)
         elif chart_type == "stem":
             target_ax.stem(xs, ys, label=label)
         elif chart_type == "step":
             target_ax.step(xs, ys, where="mid", color=color, linewidth=lw, alpha=alpha, label=label)
         else:
-            if yerr is not None or xerr is not None:
+            fill_to = curve.get("fillTo") or "none"
+            if fill_to != "none":
+                y_base = float(curve.get("fillValue") or 0.0) if fill_to == "value" else (float(np.min(ys)) if fill_to == "bottom" else (float(np.max(ys)) if fill_to == "top" else 0.0))
+                target_ax.fill_between(xs, ys, y_base, color=curve.get("fillColor") or color, alpha=float(curve.get("fillOpacity") or 0.2))
+            sym_step = max(1, int(curve.get("symbolSpacing") or 1))
+            if yerr is not None or xerr is not None or yerr_low is not None:
+                eff_yerr = [yerr_low, yerr] if (yerr is not None and yerr_low is not None) else (yerr if yerr is not None else yerr_low)
                 target_ax.errorbar(
                     xs,
                     ys,
-                    yerr=yerr,
+                    yerr=eff_yerr,
                     xerr=xerr,
                     color=color,
                     linewidth=lw,
                     linestyle=ls,
                     marker=marker or None,
+                    markevery=sym_step if marker else None,
                     markersize=ms,
                     capsize=float(curve.get("errorCapSize") or 3.0),
                     alpha=alpha,
                     label=label,
                 )
             else:
-                target_ax.plot(
-                    xs,
-                    ys,
-                    color=color,
-                    linewidth=lw,
-                    linestyle=ls,
-                    marker=marker or None,
-                    markersize=ms,
-                    alpha=alpha,
-                    label=label,
-                )
+                plot_kwargs: dict[str, Any] = {
+                    "color": color,
+                    "linewidth": lw,
+                    "linestyle": ls,
+                    "marker": marker or None,
+                    "markersize": ms,
+                    "alpha": alpha,
+                    "label": label,
+                }
+                if marker and sym_step > 1:
+                    plot_kwargs["markevery"] = sym_step
+                if curve.get("lineCap"):
+                    plot_kwargs["solid_capstyle"] = curve["lineCap"]
+                if curve.get("lineJoin"):
+                    plot_kwargs["solid_joinstyle"] = curve["lineJoin"]
+                target_ax.plot(xs, ys, **plot_kwargs)
 
-    # Axis scales & limits
+    # Axis scales, limits & publication formatting
     x_scale = (x_axis.get("scale") or "linear").lower()
     y_scale = (y_axis.get("scale") or "linear").lower()
     if x_scale == "log":
@@ -550,15 +649,59 @@ def _draw_graph_into_ax(
     if y_axis.get("reversed"):
         ax.invert_yaxis()
 
-    x_title = x_axis.get("title") or ("Value" if chart_global in {"ecdf", "density"} else "X")
-    if x_axis.get("units"):
-        x_title = f"{x_title} ({x_axis['units']})"
-    y_title = y_axis.get("title") or ("CDF" if chart_global == "ecdf" else ("Density" if chart_global == "density" else "Y"))
-    if y_axis.get("units"):
-        y_title = f"{y_title} ({y_axis['units']})"
+    def _build_tick_formatter(axis_cfg: dict[str, Any]) -> ticker.FuncFormatter | None:
+        pre = str(axis_cfg.get("prefix") or "")
+        suf = str(axis_cfg.get("suffix") or "")
+        t_fmt = str(axis_cfg.get("tickFormat") or "auto")
+        t_sep = bool(axis_cfg.get("thousandsSep") or t_fmt == "thousands")
+        t_dec = int(axis_cfg.get("tickDecimals") or 2)
+        if not (pre or suf or t_sep or t_fmt in {"percent", "fixed"}):
+            return None
 
-    ax.set_xlabel(x_title, fontsize=base_fs)
-    ax.set_ylabel(y_title, fontsize=base_fs)
+        def _fmt(val: float, _pos: int) -> str:
+            if not math.isfinite(val):
+                return ""
+            if t_fmt == "percent":
+                core = f"{val * 100:.{t_dec}f}%"
+            elif t_sep:
+                core = f"{val:,.{min(t_dec, 4)}f}".rstrip("0").rstrip(".") if t_dec > 0 else f"{int(round(val)):,}"
+            elif t_fmt == "fixed":
+                core = f"{val:.{t_dec}f}"
+            else:
+                core = f"{val:g}"
+            return f"{pre}{core}{suf}"
+
+        return ticker.FuncFormatter(_fmt)
+
+    xfmt = _build_tick_formatter(x_axis)
+    yfmt = _build_tick_formatter(y_axis)
+    if xfmt:
+        ax.xaxis.set_major_formatter(xfmt)
+    if yfmt:
+        ax.yaxis.set_major_formatter(yfmt)
+
+    x_title = _sci_text(x_axis.get("title") or ("Value" if chart_global in {"ecdf", "density"} else "X"))
+    if x_axis.get("units"):
+        x_title = f"{x_title} ({_sci_text(x_axis['units'])})"
+    y_title = _sci_text(y_axis.get("title") or ("CDF" if chart_global == "ecdf" else ("Density" if chart_global == "density" else "Y")))
+    if y_axis.get("units"):
+        y_title = f"{y_title} ({_sci_text(y_axis['units'])})"
+
+    ax.set_xlabel(x_title, fontsize=float(x_axis.get("titleFontSize") or base_fs), color=x_axis.get("titleColor") or "#0f172a")
+    ax.set_ylabel(y_title, fontsize=float(y_axis.get("titleFontSize") or base_fs), color=y_axis.get("titleColor") or "#0f172a")
+
+    if x_axis.get("axisColor") or x_axis.get("axisWidth"):
+        for sp in ("bottom", "top"):
+            if x_axis.get("axisColor"):
+                ax.spines[sp].set_edgecolor(x_axis["axisColor"])
+            if x_axis.get("axisWidth"):
+                ax.spines[sp].set_linewidth(float(x_axis["axisWidth"]))
+    if y_axis.get("axisColor") or y_axis.get("axisWidth"):
+        for sp in ("left", "right"):
+            if y_axis.get("axisColor"):
+                ax.spines[sp].set_edgecolor(y_axis["axisColor"])
+            if y_axis.get("axisWidth"):
+                ax.spines[sp].set_linewidth(float(y_axis["axisWidth"]))
 
     if ax_right is not None and isinstance(y_axis_right, dict):
         if (y_axis_right.get("scale") or "linear").lower() == "log":
@@ -567,14 +710,15 @@ def _draw_graph_into_ax(
             ax_right.set_ylim(float(y_axis_right["min"]), float(y_axis_right["max"]))
         if y_axis_right.get("reversed"):
             ax_right.invert_yaxis()
-        rt = y_axis_right.get("title") or "Secondary Y"
+        rt = _sci_text(y_axis_right.get("title") or "Secondary Y")
         if y_axis_right.get("units"):
-            rt = f"{rt} ({y_axis_right['units']})"
-        ax_right.set_ylabel(rt, fontsize=base_fs)
-        ax_right.tick_params(labelsize=base_fs * 0.9, direction="in")
+            rt = f"{rt} ({_sci_text(y_axis_right['units'])})"
+        ax_right.set_ylabel(rt, fontsize=float(y_axis_right.get("titleFontSize") or base_fs))
+        ax_right.tick_params(labelsize=base_fs * 0.9, direction=y_axis_right.get("tickDirection") or "in")
 
     if graph.get("title"):
-        ax.set_title(str(graph["title"]), fontsize=base_fs * 1.15, fontweight="bold", pad=10)
+        t_fs = float(style.get("titleFontSize") or base_fs * 1.15) * font_scale
+        ax.set_title(_sci_text(graph["title"]), fontsize=t_fs, fontweight="bold", color=style.get("titleColor") or "#0f172a", pad=10)
 
     if x_axis.get("gridlines", True) or y_axis.get("gridlines", True):
         ax.grid(True, which="major", linestyle="--", linewidth=0.6, alpha=0.35)
@@ -585,33 +729,53 @@ def _draw_graph_into_ax(
     rot = float(x_axis.get("tickRotation") or 0)
     if abs(rot) > 0:
         ax.tick_params(axis="x", labelrotation=rot)
-    ax.tick_params(labelsize=base_fs * 0.9, direction="in", top=True, right=ax_right is None)
+    t_dir = x_axis.get("tickDirection") or "in"
+    t_dir_mpl = "inout" if t_dir == "both" else t_dir
+    ax.tick_params(
+        labelsize=float(x_axis.get("tickFontSize") or base_fs * 0.9),
+        direction=t_dir_mpl,
+        length=float(x_axis.get("tickLength") or 4.5),
+        top=True,
+        right=ax_right is None,
+    )
 
     # Annotations & reference lines
     for ann in graph.get("annotations") or []:
+        if ann.get("visible") is False:
+            continue
         atype = ann.get("type")
         col = ann.get("color") or "#dc2626"
+        ann_alpha = float(ann.get("opacity") or 1.0)
+        col = _mpl_color(ann.get("color"), "#dc2626")
+        fill_col = _mpl_color(ann.get("fillColor"), "none") if ann.get("fillColor") else "none"
         if atype == "hline" and ann.get("y") is not None:
-            ax.axhline(float(ann["y"]), color=col, linestyle="--", linewidth=1.2)
+            ax.axhline(float(ann["y"]), color=col, linestyle="--", linewidth=float(ann.get("lineWidth") or 1.2), alpha=ann_alpha)
         elif atype == "vline" and ann.get("x") is not None:
-            ax.axvline(float(ann["x"]), color=col, linestyle="--", linewidth=1.2)
-        elif atype == "text" and ann.get("text"):
+            ax.axvline(float(ann["x"]), color=col, linestyle="--", linewidth=float(ann.get("lineWidth") or 1.2), alpha=ann_alpha)
+        elif atype in {"text", "callout"} and ann.get("text"):
+            bbox = {"boxstyle": "round,pad=0.3", "facecolor": _mpl_color(ann.get("fillColor"), "#fef9c3"), "edgecolor": col} if atype == "callout" else None
             ax.text(
                 float(ann.get("x", 0.5)),
                 float(ann.get("y", 0.5)),
-                str(ann["text"]),
-                fontsize=base_fs * 0.9,
-                color=ann.get("color") or "#111827",
+                _sci_text(ann["text"]),
+                fontsize=float(ann.get("fontSize") or base_fs * 0.9),
+                fontweight="bold" if ann.get("bold", True) else "normal",
+                fontstyle="italic" if ann.get("italic") else "normal",
+                rotation=float(ann.get("rotation") or 0.0),
+                color=_mpl_color(ann.get("color"), "#111827"),
+                alpha=ann_alpha,
+                bbox=bbox,
                 transform=ax.transAxes if ann.get("normalized") else ax.transData,
             )
-        elif atype == "arrow" and ann.get("x2") is not None and ann.get("y2") is not None:
+        elif atype in {"arrow", "line"} and ann.get("x2") is not None and ann.get("y2") is not None:
+            arrowstyle = "-|>" if atype == "arrow" else "-"
             ax.annotate(
                 "",
                 xy=(float(ann["x2"]), float(ann["y2"])),
                 xytext=(float(ann.get("x", 0)), float(ann.get("y", 0))),
                 xycoords="axes fraction" if ann.get("normalized") else "data",
                 textcoords="axes fraction" if ann.get("normalized") else "data",
-                arrowprops={"arrowstyle": "-|>", "color": col, "lw": float(ann.get("lineWidth") or 1.4)},
+                arrowprops={"arrowstyle": arrowstyle, "color": col, "lw": float(ann.get("lineWidth") or 1.4)},
             )
         elif atype == "rect" and ann.get("x2") is not None and ann.get("y2") is not None:
             x0, y0 = float(ann.get("x", 0)), float(ann.get("y", 0))
@@ -622,11 +786,26 @@ def _draw_graph_into_ax(
                 abs(y1 - y0),
                 linewidth=float(ann.get("lineWidth") or 1.2),
                 edgecolor=col,
-                facecolor=ann.get("fillColor") or "none",
-                alpha=0.25 if ann.get("fillColor") else 1.0,
+                facecolor=fill_col,
+                alpha=(0.25 if fill_col != "none" else 1.0) * ann_alpha,
                 transform=ax.transAxes if ann.get("normalized") else ax.transData,
             )
             ax.add_patch(rect)
+        elif atype == "ellipse" and ann.get("x2") is not None and ann.get("y2") is not None:
+            x0, y0 = float(ann.get("x", 0)), float(ann.get("y", 0))
+            x1, y1 = float(ann["x2"]), float(ann["y2"])
+            ell = patches.Ellipse(
+                ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
+                max(abs(x1 - x0), 1e-6),
+                max(abs(y1 - y0), 1e-6),
+                angle=float(ann.get("rotation") or 0.0),
+                linewidth=float(ann.get("lineWidth") or 1.2),
+                edgecolor=col,
+                facecolor=fill_col,
+                alpha=(0.25 if fill_col != "none" else 1.0) * ann_alpha,
+                transform=ax.transAxes if ann.get("normalized") else ax.transData,
+            )
+            ax.add_patch(ell)
         elif atype == "circle" and ann.get("x2") is not None:
             rad = abs(float(ann["x2"]) - float(ann.get("x", 0)))
             circ = patches.Circle(
@@ -634,16 +813,16 @@ def _draw_graph_into_ax(
                 max(rad, 1e-6),
                 linewidth=float(ann.get("lineWidth") or 1.2),
                 edgecolor=col,
-                facecolor=ann.get("fillColor") or "none",
-                alpha=0.25 if ann.get("fillColor") else 1.0,
+                facecolor=fill_col,
+                alpha=(0.25 if fill_col != "none" else 1.0) * ann_alpha,
             )
             ax.add_patch(circ)
         elif atype == "band":
-            fill = ann.get("fillColor") or col
+            band_fill = _mpl_color(ann.get("fillColor"), col if isinstance(col, str) else "#2563eb")
             if ann.get("x2") is not None and ann.get("y2") is None:
-                ax.axvspan(float(ann.get("x", 0)), float(ann["x2"]), color=fill, alpha=0.16)
+                ax.axvspan(float(ann.get("x", 0)), float(ann["x2"]), color=band_fill, alpha=0.16 * ann_alpha)
             elif ann.get("y2") is not None:
-                ax.axhspan(float(ann.get("y", 0)), float(ann["y2"]), color=fill, alpha=0.16)
+                ax.axhspan(float(ann.get("y", 0)), float(ann["y2"]), color=band_fill, alpha=0.16 * ann_alpha)
 
     if style.get("showLegend", True) and curves:
         h1, l1 = ax.get_legend_handles_labels()
@@ -651,7 +830,31 @@ def _draw_graph_into_ax(
             h2, l2 = ax_right.get_legend_handles_labels()
             h1, l1 = h1 + h2, l1 + l2
         if h1:
-            ax.legend(h1, l1, frameon=True, fontsize=base_fs * 0.85, framealpha=0.9)
+            lcfg = style.get("legendConfig") or {}
+            leg = ax.legend(
+                h1,
+                l1,
+                title=_sci_text(lcfg["title"]) if lcfg.get("title") else None,
+                ncol=max(1, int(lcfg.get("columns") or 1)),
+                frameon=(int(lcfg.get("borderWidth", 1)) > 0),
+                facecolor=_mpl_color(lcfg.get("backgroundColor"), "white"),
+                edgecolor=_mpl_color(lcfg.get("borderColor"), "#cbd5e1"),
+                fontsize=float(lcfg.get("fontSize") or base_fs * 0.85),
+                framealpha=float(lcfg.get("opacity") or 0.92),
+            )
+            if lcfg.get("title") and leg.get_title():
+                leg.get_title().set_fontweight("bold")
+
+    cb_cfg = style.get("colorbar")
+    if isinstance(cb_cfg, dict) and cb_cfg.get("enabled"):
+        cmap_name = _COLORMAP_MAP.get(str(cb_cfg.get("cmap") or "viridis"), "viridis")
+        vmin = float(cb_cfg["vmin"]) if cb_cfg.get("vmin") is not None else 0.0
+        vmax = float(cb_cfg["vmax"]) if cb_cfg.get("vmax") is not None else 1.0
+        sm = plt.cm.ScalarMappable(cmap=cmap_name, norm=plt.Normalize(vmin=vmin, vmax=vmax))
+        sm.set_array([])
+        cbar = fig.colorbar(sm, ax=ax, pad=0.03)
+        if cb_cfg.get("title"):
+            cbar.set_label(_sci_text(cb_cfg["title"]), fontsize=base_fs * 0.9)
 
 
 def _render_graph_into_ax(ax: plt.Axes, graph: dict[str, Any], font_scale: float = 1.0) -> None:
@@ -659,9 +862,9 @@ def _render_graph_into_ax(ax: plt.Axes, graph: dict[str, Any], font_scale: float
 
 
 def export_graph_or_figure(payload: dict[str, Any]) -> dict[str, Any]:
-    """Render a Graph or multi-panel Figure into SVG, PDF, PNG, JPEG, or TIFF."""
+    """Render a Graph or multi-panel Figure into SVG, PDF, EPS, PNG, JPEG, or TIFF."""
     fmt = (payload.get("format") or "svg").lower()
-    if fmt not in {"svg", "pdf", "png", "jpg", "jpeg", "tiff", "tif"}:
+    if fmt not in {"svg", "pdf", "eps", "png", "jpg", "jpeg", "tiff", "tif"}:
         raise ValidationError(f"Unsupported graph export format '{fmt}'.")
     fmt_mpl = "jpeg" if fmt == "jpg" else ("tiff" if fmt == "tif" else fmt)
 
@@ -670,33 +873,119 @@ def export_graph_or_figure(payload: dict[str, Any]) -> dict[str, Any]:
     dpi = max(72, min(int(payload.get("dpi") or 300), 1200))
     font_scale = float(payload.get("fontScale") or 1.0)
     transparent = bool(payload.get("transparent", False))
-    bg_color = payload.get("backgroundColor") or "#ffffff"
-
-    fig = plt.figure(figsize=(width_in, height_in), dpi=dpi, facecolor="none" if transparent else bg_color)
 
     figure_doc = payload.get("figure")
+    bg_color = _mpl_color((figure_doc.get("backgroundColor") if isinstance(figure_doc, dict) else None) or payload.get("backgroundColor"), "#ffffff")
+    fig = plt.figure(figsize=(width_in, height_in), dpi=dpi, facecolor="none" if transparent else bg_color)
+
     if figure_doc:
-        items = figure_doc.get("items") or []
+        items = sorted(figure_doc.get("items") or [], key=lambda it: float(it.get("zIndex", 0)))
         graphs_by_id = payload.get("graphsById") or {}
+        images_by_id = payload.get("imagesById") or {}
         canvas_w = max(float(figure_doc.get("width") or 1000.0), 1.0)
         canvas_h = max(float(figure_doc.get("height") or 700.0), 1.0)
         for item in items:
+            if item.get("visible") is False:
+                continue
             itype = item.get("type")
             left = float(item.get("x", 0)) / canvas_w
             width = float(item.get("width", 400)) / canvas_w
             height = float(item.get("height", 300)) / canvas_h
             bottom = 1.0 - (float(item.get("y", 0)) + float(item.get("height", 300))) / canvas_h
+            col = _mpl_color(item.get("color"), "#0f172a")
+            item_fill = _mpl_color(item.get("fillColor"), "none") if item.get("fillColor") else "none"
+            alpha = float(item.get("opacity") or 1.0)
             if itype == "graph":
+                if item.get("panelBackground") or item.get("borderColor"):
+                    bg_patch = patches.Rectangle(
+                        (left, bottom),
+                        width,
+                        height,
+                        transform=fig.transFigure,
+                        facecolor=_mpl_color(item.get("panelBackground"), "#ffffff"),
+                        edgecolor=_mpl_color(item.get("borderColor"), "#cbd5e1"),
+                        linewidth=float(item.get("borderWidth") or 1.0),
+                        zorder=0,
+                    )
+                    fig.add_artist(bg_patch)
                 g = graphs_by_id.get(item.get("graphId")) or item.get("graphSnapshot")
                 if g:
                     proj = get_subplot_projection(g)
-                    rect = [max(0.06, left + 0.06), max(0.08, bottom + 0.07), max(0.1, width - 0.09), max(0.1, height - 0.11)]
+                    rect = [max(0.04, left + 0.06), max(0.05, bottom + 0.07), max(0.08, width - 0.09), max(0.08, height - 0.11)]
                     ax = fig.add_axes(rect, projection=proj) if proj else fig.add_axes(rect)
                     _draw_graph_into_ax(fig, ax, g, font_scale=font_scale)
-            elif itype == "label" and item.get("text"):
-                fig.text(left + 0.01, bottom + height - 0.02, str(item["text"]), fontsize=12 * font_scale, fontweight="bold")
-            elif itype == "text" and item.get("text"):
-                fig.text(left + 0.01, bottom + height * 0.5, str(item["text"]), fontsize=10 * font_scale)
+            elif itype == "image" and item.get("imageId") and images_by_id.get(item["imageId"]):
+                try:
+                    raw_img = base64.b64decode(str(images_by_id[item["imageId"]]).split(",")[-1])
+                    arr = plt.imread(io.BytesIO(raw_img), format="png")
+                    ax_im = fig.add_axes([left, bottom, width, height])
+                    ax_im.imshow(arr)
+                    ax_im.axis("off")
+                except Exception:
+                    pass
+            elif itype in {"label", "text"} and item.get("text"):
+                fs = float(item.get("fontSize") or (13 if itype == "label" else 10)) * font_scale
+                fw = "bold" if (itype == "label" or item.get("bold")) else "normal"
+                fig.text(
+                    left + 0.008,
+                    bottom + height * (0.85 if itype == "label" else 0.5),
+                    _sci_text(item["text"]),
+                    fontsize=fs,
+                    fontweight=fw,
+                    color=col,
+                    alpha=alpha,
+                    rotation=float(item.get("rotation") or 0.0),
+                )
+            elif itype == "rect":
+                fig.add_artist(
+                    patches.Rectangle(
+                        (left, bottom),
+                        width,
+                        height,
+                        transform=fig.transFigure,
+                        facecolor=item_fill,
+                        edgecolor=col,
+                        linewidth=float(item.get("lineWidth") or 1.5),
+                        alpha=alpha,
+                    )
+                )
+            elif itype in {"circle", "ellipse"}:
+                fig.add_artist(
+                    patches.Ellipse(
+                        (left + width / 2, bottom + height / 2),
+                        width,
+                        height,
+                        transform=fig.transFigure,
+                        facecolor=item_fill,
+                        edgecolor=col,
+                        linewidth=float(item.get("lineWidth") or 1.5),
+                        alpha=alpha,
+                    )
+                )
+            elif itype in {"line", "arrow"}:
+                ax_ov = fig.add_axes([0, 0, 1, 1], frameon=False)
+                ax_ov.set_axis_off()
+                ax_ov.set_xlim(0, 1)
+                ax_ov.set_ylim(0, 1)
+                ax_ov.annotate(
+                    "",
+                    xy=(left + width, bottom + height / 2),
+                    xytext=(left, bottom + height / 2),
+                    arrowprops={"arrowstyle": "-|>" if itype == "arrow" else "-", "color": col, "lw": float(item.get("lineWidth") or 1.8)},
+                )
+            elif itype == "scalebar":
+                fig.add_artist(patches.Rectangle((left, bottom + 0.004), width, 0.004, transform=fig.transFigure, facecolor=col, edgecolor=col))
+                fig.text(left + width / 2, bottom + 0.014, f"{item.get('scaleLength', 100)} {item.get('scaleUnits', 'µm')}", ha="center", fontsize=9 * font_scale, fontweight="bold", color=col)
+            elif itype == "colorbar":
+                ax_cb = fig.add_axes([left, bottom, max(0.018, width * 0.4), height])
+                sm = plt.cm.ScalarMappable(
+                    cmap=_COLORMAP_MAP.get(str(item.get("cmap") or "viridis"), "viridis"),
+                    norm=plt.Normalize(vmin=float(item.get("vmin") or 0.0), vmax=float(item.get("vmax") or 1.0)),
+                )
+                sm.set_array([])
+                cbar = fig.colorbar(sm, cax=ax_cb)
+                if item.get("text"):
+                    cbar.set_label(_sci_text(item["text"]), fontsize=8.5 * font_scale)
     else:
         graph = payload.get("graph") or {}
         proj = get_subplot_projection(graph)

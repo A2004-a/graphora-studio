@@ -29,8 +29,8 @@ def analyze_knife_edge_beam(payload: dict[str, Any]) -> dict[str, Any]:
     smooth_win = int(payload.get("smoothWindow") or 0)
 
     x, p, _, dropped = align_xy_pairs(
-        payload.get("positions") or payload.get("x") or [],
-        payload.get("powers") or payload.get("y") or [],
+        payload.get("positions") or payload.get("position") or payload.get("x") or [],
+        payload.get("powers") or payload.get("power") or payload.get("y") or [],
         min_points=6,
         sort_by_x=True,
     )
@@ -160,8 +160,8 @@ def analyze_knife_edge_beam(payload: dict[str, Any]) -> dict[str, Any]:
     if payload.get("positionY") and payload.get("powerY"):
         y_res = analyze_knife_edge_beam(
             {
-                "positions": payload["positionY"],
-                "powers": payload["powerY"],
+                "position": payload["positionY"],
+                "power": payload["powerY"],
                 "positionUnit": pos_unit,
                 "powerUnit": pow_unit,
                 "axisLabel": "Y",

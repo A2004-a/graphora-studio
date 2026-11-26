@@ -115,7 +115,7 @@ export type GraphType =
   | 'doughnut';
 
 export type AxisScale = 'linear' | 'log' | 'date' | 'time' | 'category';
-export type TickFormat = 'auto' | 'scientific' | 'engineering' | 'fixed' | 'percent';
+export type TickFormat = 'auto' | 'scientific' | 'engineering' | 'fixed' | 'percent' | 'thousands';
 
 export interface AxisConfig {
   id: string;
@@ -136,6 +136,20 @@ export interface AxisConfig {
   gridlines: boolean;
   minorGridlines: boolean;
   visible: boolean;
+  axisColor?: string;
+  axisWidth?: number;
+  axisOffset?: number;
+  tickDirection?: 'in' | 'out' | 'both';
+  tickLength?: number;
+  tickColor?: string;
+  prefix?: string;
+  suffix?: string;
+  thousandsSep?: boolean;
+  titleFontSize?: number;
+  titleColor?: string;
+  tickFontSize?: number;
+  tickLabelColor?: string;
+  locked?: boolean;
   axisBreak?: {
     enabled: boolean;
     start: number;
@@ -145,7 +159,16 @@ export interface AxisConfig {
 }
 
 export type LinePattern = 'solid' | 'dashed' | 'dotted' | 'dashdot' | 'none';
-export type SymbolShape = 'circle' | 'square' | 'triangle' | 'diamond' | 'cross' | 'plus' | 'none';
+export type SymbolShape =
+  | 'circle'
+  | 'square'
+  | 'triangle'
+  | 'diamond'
+  | 'cross'
+  | 'plus'
+  | 'star'
+  | 'hexagon'
+  | 'none';
 
 export interface ErrorBarConfig {
   mode: 'none' | 'column' | 'stddev' | 'stderr' | 'ci95' | 'percent';
@@ -153,6 +176,9 @@ export interface ErrorBarConfig {
   capSize: number;
   lineWidth: number;
   color?: string;
+  showY?: boolean;
+  showX?: boolean;
+  opacity?: number;
 }
 
 export interface CurveSeries {
@@ -174,12 +200,24 @@ export interface CurveSeries {
   lineWidth: number;
   lineOpacity: number;
   linePattern: LinePattern;
+  lineCap?: 'butt' | 'round' | 'square';
+  lineJoin?: 'miter' | 'round' | 'bevel';
+  customDash?: string;
   symbol: SymbolShape;
   symbolSize: number;
   symbolFill: string;
   symbolBorder: string;
+  symbolBorderWidth?: number;
+  symbolSpacing?: number;
   symbolOpacity: number;
+  fillTo?: 'none' | 'zero' | 'bottom' | 'top' | 'value';
+  fillValue?: number;
+  fillColor?: string;
+  fillOpacity?: number;
   visible: boolean;
+  locked?: boolean;
+  showInLegend?: boolean;
+  legendLabel?: string;
   order: number;
   errorBar: ErrorBarConfig;
   bins?: number;
@@ -187,26 +225,85 @@ export interface CurveSeries {
   inlineY?: (number | null)[];
 }
 
+export interface WorkspaceGuide {
+  id: string;
+  orientation: 'h' | 'v';
+  position: number;
+  locked?: boolean;
+  color?: string;
+}
+
+export interface ColorBarConfig {
+  enabled: boolean;
+  title: string;
+  cmap: 'viridis' | 'plasma' | 'inferno' | 'coolwarm' | 'grayscale';
+  reversed: boolean;
+  position: 'right' | 'bottom';
+  vmin: number | null;
+  vmax: number | null;
+  width: number;
+  tickDecimals: number;
+}
+
+export interface LegendConfig {
+  title?: string;
+  columns?: number;
+  padding?: number;
+  backgroundColor?: string;
+  borderColor?: string;
+  borderWidth?: number;
+  opacity?: number;
+  fontSize?: number;
+  locked?: boolean;
+}
+
 export interface GraphAnnotation {
   id: string;
-  type: 'text' | 'arrow' | 'rect' | 'circle' | 'hline' | 'vline' | 'band';
+  name?: string;
+  type:
+    | 'text'
+    | 'arrow'
+    | 'line'
+    | 'bracket'
+    | 'rect'
+    | 'circle'
+    | 'ellipse'
+    | 'polygon'
+    | 'hline'
+    | 'vline'
+    | 'band'
+    | 'callout';
   x: number;
   y: number;
   x2?: number;
   y2?: number;
+  points?: [number, number][];
   text?: string;
   color: string;
   fillColor?: string;
   fontSize?: number;
   lineWidth?: number;
+  opacity?: number;
+  rotation?: number;
+  cornerRadius?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  textAlign?: 'left' | 'center' | 'right';
   normalized?: boolean;
+  visible?: boolean;
   locked?: boolean;
+  layerId?: string;
+  groupId?: string;
 }
 
 export interface GraphLayer {
   id: string;
   name: string;
   visible: boolean;
+  locked?: boolean;
+  isolated?: boolean;
+  opacity?: number;
   order: number;
   bounds: { left: number; top: number; width: number; height: number };
   xAxisId: string;
@@ -231,13 +328,26 @@ export interface GraphStyle {
   fontFamily: string;
   fontSize: number;
   fontWeight: 'normal' | 'bold';
+  titleFontSize?: number;
+  titleColor?: string;
   showLegend: boolean;
   legendX: number;
   legendY: number;
+  legendConfig?: LegendConfig;
+  colorbar?: ColorBarConfig;
   marginTop: number;
   marginRight: number;
   marginBottom: number;
   marginLeft: number;
+}
+
+export interface ObjectGroup {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked: boolean;
+  layerId?: string;
+  parentGroupId?: string;
 }
 
 export interface GraphDocument {
@@ -249,6 +359,19 @@ export interface GraphDocument {
   stylePreset: StylePresetId;
   style: GraphStyle;
   layers: GraphLayer[];
+  groups?: ObjectGroup[];
+  guides?: WorkspaceGuide[];
+  showRulers?: boolean;
+  rulerUnit?: 'px' | 'in' | 'cm' | 'mm';
+  showGrid?: boolean;
+  gridSpacing?: number;
+  snapToGrid?: boolean;
+  snapToObjects?: boolean;
+  physicalWidth?: number;
+  physicalHeight?: number;
+  unit?: 'px' | 'in' | 'cm' | 'mm';
+  dpi?: number;
+  aspectLocked?: boolean;
   axes: AxisConfig[];
   curves: CurveSeries[];
   annotations: GraphAnnotation[];
@@ -320,21 +443,73 @@ export interface ImageDocument {
   updatedAt: string;
 }
 
+export interface FigureLayer {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked: boolean;
+  isolated?: boolean;
+  opacity: number;
+  order: number;
+}
+
+export interface LinkedAxisGroup {
+  id: string;
+  name: string;
+  mode: 'x' | 'y' | 'both';
+  graphIds: string[];
+  shareLabels?: boolean;
+  shareFormatting?: boolean;
+}
+
 export interface FigureItem {
   id: string;
-  type: 'graph' | 'image' | 'text' | 'label' | 'rect' | 'arrow';
+  name?: string;
+  type:
+    | 'graph'
+    | 'image'
+    | 'text'
+    | 'label'
+    | 'rect'
+    | 'circle'
+    | 'ellipse'
+    | 'line'
+    | 'arrow'
+    | 'bracket'
+    | 'scalebar'
+    | 'colorbar';
   x: number;
   y: number;
   width: number;
   height: number;
   zIndex: number;
+  layerId?: string;
   groupId?: string;
+  visible?: boolean;
+  locked?: boolean;
+  rotation?: number;
+  opacity?: number;
+  lineWidth?: number;
+  linePattern?: LinePattern;
+  cornerRadius?: number;
   graphId?: string;
   imageId?: string;
   text?: string;
   color?: string;
   fillColor?: string;
+  borderColor?: string;
+  borderWidth?: number;
+  panelBackground?: string;
   fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  textAlign?: 'left' | 'center' | 'right';
+  scaleLength?: number;
+  scaleUnits?: string;
+  cmap?: ColorBarConfig['cmap'];
+  vmin?: number;
+  vmax?: number;
 }
 
 export interface FigureDocument {
@@ -343,7 +518,28 @@ export interface FigureDocument {
   folderId?: string;
   width: number;
   height: number;
+  physicalWidth?: number;
+  physicalHeight?: number;
+  unit?: 'px' | 'in' | 'cm' | 'mm';
+  dpi?: number;
+  aspectLocked?: boolean;
+  marginTop?: number;
+  marginRight?: number;
+  marginBottom?: number;
+  marginLeft?: number;
   backgroundColor: string;
+  borderColor?: string;
+  borderWidth?: number;
+  showRulers?: boolean;
+  showGrid?: boolean;
+  gridSpacing?: number;
+  snapToGrid?: boolean;
+  snapToGuides?: boolean;
+  snapToObjects?: boolean;
+  guides?: WorkspaceGuide[];
+  layers?: FigureLayer[];
+  groups?: ObjectGroup[];
+  linkedAxes?: LinkedAxisGroup[];
   items: FigureItem[];
   createdAt: string;
   updatedAt: string;

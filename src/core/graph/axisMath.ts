@@ -165,44 +165,69 @@ const SI_PREFIXES: { exp: number; sym: string }[] = [
   { exp: -12, sym: 'p' },
 ];
 
+function applyThousandsSeparator(numStr: string): string {
+  const [intPart, decPart] = numStr.split('.');
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return decPart !== undefined ? `${formattedInt}.${decPart}` : formattedInt;
+}
+
 export function formatTickValue(
   value: number,
   format: AxisConfig['tickFormat'],
   decimals: number,
   scale: AxisScale,
+  options?: { prefix?: string; suffix?: string; thousandsSep?: boolean },
 ): string {
   if (!Number.isFinite(value)) return '';
+  let core: string;
   if (scale === 'date') {
     const d = new Date(value);
-    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-  }
-  if (scale === 'time') {
+    core = !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : String(value);
+  } else if (scale === 'time') {
     if (value >= 1e9) {
       const d = new Date(value);
-      if (!Number.isNaN(d.getTime())) return d.toISOString().slice(11, 19);
+      if (!Number.isNaN(d.getTime())) {
+        core = d.toISOString().slice(11, 19);
+      } else {
+        core = String(value);
+      }
+    } else {
+      const hrs = Math.floor(value / 3600);
+      const mins = Math.floor((value % 3600) / 60);
+      const secs = Math.floor(value % 60);
+      core = `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
     }
-    const hrs = Math.floor(value / 3600);
-    const mins = Math.floor((value % 3600) / 60);
-    const secs = Math.floor(value % 60);
-    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  } else if (format === 'percent') {
+    core = `${(value * 100).toFixed(decimals)}%`;
+  } else if (format === 'fixed') {
+    core = value.toFixed(decimals);
+  } else if (format === 'thousands') {
+    const baseStr = Math.abs(value) >= 1 && decimals === 0 ? Math.round(value).toString() : Number(value.toFixed(Math.min(decimals, 4))).toString();
+    core = applyThousandsSeparator(baseStr);
+  } else if (format === 'engineering') {
+    if (value === 0) {
+      core = '0';
+    } else {
+      const absV = Math.abs(value);
+      const exp3 = Math.floor(Math.log10(absV) / 3) * 3;
+      const clampedExp = Math.max(-12, Math.min(12, exp3));
+      const entry = SI_PREFIXES.find((p) => p.exp === clampedExp);
+      const scaled = value / Math.pow(10, clampedExp);
+      const numStr = Number(scaled.toPrecision(Math.max(2, decimals + 1))).toString();
+      core = `${numStr}${entry?.sym ?? `e${clampedExp}`}`;
+    }
+  } else if (format === 'scientific' || (scale === 'log' && (Math.abs(value) >= 1e4 || (Math.abs(value) > 0 && Math.abs(value) < 1e-2)))) {
+    core = value.toExponential(Math.min(decimals, 2));
+  } else if (Math.abs(value) >= 1e5 || (Math.abs(value) > 0 && Math.abs(value) < 1e-3)) {
+    core = value.toExponential(2);
+  } else {
+    core = Number(value.toPrecision(6)).toString();
   }
-  if (format === 'percent') return `${(value * 100).toFixed(decimals)}%`;
-  if (format === 'fixed') return value.toFixed(decimals);
-  if (format === 'engineering') {
-    if (value === 0) return '0';
-    const absV = Math.abs(value);
-    const exp3 = Math.floor(Math.log10(absV) / 3) * 3;
-    const clampedExp = Math.max(-12, Math.min(12, exp3));
-    const entry = SI_PREFIXES.find((p) => p.exp === clampedExp);
-    const scaled = value / Math.pow(10, clampedExp);
-    const numStr = Number(scaled.toPrecision(Math.max(2, decimals + 1))).toString();
-    return `${numStr}${entry?.sym ?? `e${clampedExp}`}`;
+
+  if (options?.thousandsSep && format !== 'thousands' && format !== 'scientific' && !core.includes('e') && scale !== 'date' && scale !== 'time') {
+    core = applyThousandsSeparator(core);
   }
-  if (format === 'scientific' || (scale === 'log' && (Math.abs(value) >= 1e4 || (Math.abs(value) > 0 && Math.abs(value) < 1e-2)))) {
-    return value.toExponential(Math.min(decimals, 2));
-  }
-  if (Math.abs(value) >= 1e5 || (Math.abs(value) > 0 && Math.abs(value) < 1e-3)) {
-    return value.toExponential(2);
-  }
-  return Number(value.toPrecision(6)).toString();
+  const pre = options?.prefix ?? '';
+  const suf = options?.suffix ?? '';
+  return `${pre}${core}${suf}`;
 }

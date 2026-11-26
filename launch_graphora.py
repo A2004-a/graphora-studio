@@ -24,19 +24,28 @@ def _is_port_listening(host: str, port: int) -> bool:
         return sock.connect_ex((host, port)) == 0
 
 
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _http_ok(url: str) -> bool:
     try:
-        with urllib.request.urlopen(url, timeout=1.5) as resp:
+        with _DIRECT_OPENER.open(url, timeout=1.5) as resp:
             return resp.status == 200
     except Exception:
         return False
+
+
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
 
 
 def wait_for_service(
     url: str,
     proc: subprocess.Popen | None,
     name: str,
-    timeout_s: float = 30.0,
+    timeout_s: float = 45.0,
 ) -> bool:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
@@ -89,57 +98,62 @@ def main() -> int:
         print(f"Launching release desktop binary: {TAURI_RELEASE_EXE}")
         return subprocess.call([str(TAURI_RELEASE_EXE)], cwd=str(ROOT))
 
+    self_test = "--self-test" in sys.argv
+    kernel_port = _find_free_port() if self_test else 8765
+    vite_port = _find_free_port() if self_test else 1420
+
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "engine")
+    env["GRAPHORA_API_PORT"] = str(kernel_port)
 
     kernel: subprocess.Popen | None = None
     vite: subprocess.Popen | None = None
 
     try:
-        if _http_ok("http://127.0.0.1:8765/api/v1/health"):
-            print("Reusing running GRAPHORA STUDIO Scientific Kernel (port 8765).")
+        if not self_test and _http_ok(f"http://127.0.0.1:{kernel_port}/api/v1/health"):
+            print(f"Reusing running GRAPHORA STUDIO Scientific Kernel (port {kernel_port}).")
         else:
-            print("Starting GRAPHORA STUDIO Scientific Kernel (port 8765)...")
+            print(f"Starting GRAPHORA STUDIO Scientific Kernel (port {kernel_port})...")
             kernel = subprocess.Popen(
-                [sys.executable, str(ENGINE_ENTRY), "--port", "8765"],
+                [sys.executable, str(ENGINE_ENTRY), "--port", str(kernel_port)],
                 cwd=str(ROOT),
                 env=env,
             )
-            if not wait_for_service("http://127.0.0.1:8765/api/v1/health", kernel, "Scientific Kernel", 30.0):
+            if not wait_for_service(f"http://127.0.0.1:{kernel_port}/api/v1/health", kernel, "Scientific Kernel", 45.0):
                 return 1
 
-        if _http_ok("http://127.0.0.1:1420/"):
-            print("Reusing running GRAPHORA STUDIO Vite Frontend (port 1420).")
-        elif _is_port_listening("::1", 1420) and not _is_port_listening("127.0.0.1", 1420):
+        if not self_test and _http_ok(f"http://127.0.0.1:{vite_port}/"):
+            print(f"Reusing running GRAPHORA STUDIO Vite Frontend (port {vite_port}).")
+        elif not self_test and _is_port_listening("::1", vite_port) and not _is_port_listening("127.0.0.1", vite_port):
             print(
-                "Error: Port 1420 is occupied on IPv6 [::1] by a stale Vite instance. "
+                f"Error: Port {vite_port} is occupied on IPv6 [::1] by a stale Vite instance. "
                 "Stop the old Node/Vite process and relaunch.",
                 file=sys.stderr,
             )
             return 1
         else:
-            print("Starting GRAPHORA STUDIO Vite Frontend (http://127.0.0.1:1420)...")
+            print(f"Starting GRAPHORA STUDIO Vite Frontend (http://127.0.0.1:{vite_port})...")
             vite_bin = ROOT / "node_modules" / "vite" / "bin" / "vite.js"
             node_exe = shutil.which("node")
             if vite_bin.exists() and node_exe:
-                vite_cmd = [node_exe, str(vite_bin), "--host", "127.0.0.1"]
+                vite_cmd = [node_exe, str(vite_bin), "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"]
             elif os.name == "nt":
-                vite_cmd = ["cmd", "/c", "npm", "run", "dev", "--", "--host", "127.0.0.1"]
+                vite_cmd = ["cmd", "/c", "npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"]
             else:
-                vite_cmd = ["npm", "run", "dev", "--", "--host", "127.0.0.1"]
-            vite = subprocess.Popen(vite_cmd, cwd=str(ROOT))
-            if not wait_for_service("http://127.0.0.1:1420/", vite, "Vite dev server", 30.0):
+                vite_cmd = ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(vite_port), "--strictPort"]
+            vite = subprocess.Popen(vite_cmd, cwd=str(ROOT), env=env)
+            if not wait_for_service(f"http://127.0.0.1:{vite_port}/", vite, "Vite dev server", 45.0):
                 return 1
 
-        if TAURI_DEBUG_EXE.exists() and "--self-test" not in sys.argv:
+        if TAURI_DEBUG_EXE.exists() and not self_test:
             print(f"Launching GRAPHORA STUDIO Desktop Window: {TAURI_DEBUG_EXE}")
             return subprocess.call([str(TAURI_DEBUG_EXE)], cwd=str(ROOT))
 
-        if "--self-test" in sys.argv:
-            if not _http_ok("http://127.0.0.1:1420/api/v1/health"):
-                print("Error: Vite /api proxy to kernel port 8765 failed.", file=sys.stderr)
+        if self_test:
+            if not _http_ok(f"http://127.0.0.1:{vite_port}/api/v1/health"):
+                print(f"Error: Vite /api proxy to kernel port {kernel_port} failed.", file=sys.stderr)
                 return 1
-            print("Launcher self-test OK: Kernel + Vite IPv4 + /api proxy verified.")
+            print(f"Launcher self-test OK: Kernel :{kernel_port} + Vite :{vite_port} + /api proxy verified.")
             return 0
 
         print("GRAPHORA STUDIO running at http://127.0.0.1:1420 (Ctrl+C to stop)")

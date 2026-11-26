@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Download, FilePlus2, FolderOpen, X } from 'lucide-react';
+import { BookOpen, Download, Eye, FilePlus2, FolderOpen, Printer, X } from 'lucide-react';
 import type { GraphType, ThemeMode } from '../../types/project';
 import type { SampleProjectId } from '../../core/project/sampleProjects';
+import { convertLength } from '../../core/graph/editorEngine';
 import { buildExportableGraph, createGraphTemplate, STYLE_PRESETS } from '../../core/project/projectManager';
 import { callEngine } from '../../services/engineClient';
 import { saveExportedBinary, DEFAULT_PREFERENCES } from '../../services/desktopStorage';
@@ -218,14 +219,39 @@ export const ExportGraphModal: React.FC<{ onClose: () => void }> = ({ onClose })
   const [targetKind, setTargetKind] = useState<'graph' | 'figure'>(activeTabFigure ? 'figure' : 'graph');
   const [graphId, setGraphId] = useState(activeTabGraph?.id ?? '');
   const [figureId, setFigureId] = useState(activeTabFigure?.id ?? project.figures[0]?.id ?? '');
-  const [format, setFormat] = useState<'svg' | 'pdf' | 'png' | 'jpeg' | 'tiff'>(preferences.exportDefaultFormat);
-  const [dpi, setDpi] = useState(preferences.exportDefaultDpi);
-  const [widthInches, setWidthInches] = useState(7.0);
-  const [heightInches, setHeightInches] = useState(4.8);
+  const [panelFilterId, setPanelFilterId] = useState<string>('all');
+  const [format, setFormat] = useState<'svg' | 'pdf' | 'eps' | 'png' | 'jpeg' | 'tiff'>(preferences.exportDefaultFormat);
+  const selectedFigObj = project.figures.find((f) => f.id === figureId);
+
+  const [dpi, setDpi] = useState(selectedFigObj?.dpi ?? preferences.exportDefaultDpi);
+  const [widthInches, setWidthInches] = useState(() =>
+    selectedFigObj
+      ? Number(convertLength(selectedFigObj.physicalWidth ?? selectedFigObj.width, selectedFigObj.unit ?? 'px', 'in', selectedFigObj.dpi ?? 96).toFixed(2))
+      : 7.0,
+  );
+  const [heightInches, setHeightInches] = useState(() =>
+    selectedFigObj
+      ? Number(convertLength(selectedFigObj.physicalHeight ?? selectedFigObj.height, selectedFigObj.unit ?? 'px', 'in', selectedFigObj.dpi ?? 96).toFixed(2))
+      : 4.8,
+  );
   const [fontScale, setFontScale] = useState(1.0);
   const [transparent, setTransparent] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (targetKind !== 'figure' || !selectedFigObj) return;
+    const fDpi = selectedFigObj.dpi ?? 96;
+    const fUnit = selectedFigObj.unit ?? 'px';
+    const wIn = convertLength(selectedFigObj.physicalWidth ?? selectedFigObj.width, fUnit, 'in', fDpi);
+    const hIn = convertLength(selectedFigObj.physicalHeight ?? selectedFigObj.height, fUnit, 'in', fDpi);
+    if (wIn >= 1 && hIn >= 1) {
+      setWidthInches(Number(wIn.toFixed(2)));
+      setHeightInches(Number(hIn.toFixed(2)));
+      if (selectedFigObj.dpi) setDpi(selectedFigObj.dpi);
+    }
+  }, [targetKind, figureId, selectedFigObj]);
 
   const resolveGraphWithData = (gId: string) => {
     const g = project.graphs.find((x) => x.id === gId);
@@ -233,40 +259,112 @@ export const ExportGraphModal: React.FC<{ onClose: () => void }> = ({ onClose })
     return buildExportableGraph(g, project);
   };
 
+  const buildPayload = (overrideFormat?: string, overrideDpi?: number): { payload: Record<string, unknown>; baseName: string } => {
+    const payload: Record<string, unknown> = {
+      format: overrideFormat ?? format,
+      dpi: overrideDpi ?? dpi,
+      widthInches,
+      heightInches,
+      fontScale,
+      transparent,
+    };
+    let baseName = 'graphora_figure';
+    if (targetKind === 'figure') {
+      const fig = project.figures.find((f) => f.id === figureId);
+      if (!fig) throw new Error('No figure selected.');
+      if (panelFilterId !== 'all') {
+        const chosenPanel = fig.items.find((it) => it.id === panelFilterId && it.type === 'graph');
+        if (chosenPanel?.graphId) {
+          const single = resolveGraphWithData(chosenPanel.graphId);
+          if (!single) throw new Error('Panel graph missing.');
+          payload.graph = single;
+          baseName = `${fig.name}_${chosenPanel.name || 'panel'}`;
+          return { payload, baseName };
+        }
+      }
+      const graphsById: Record<string, unknown> = {};
+      project.graphs.forEach((g) => {
+        graphsById[g.id] = resolveGraphWithData(g.id);
+      });
+      const imagesById: Record<string, string> = {};
+      project.images.forEach((im) => {
+        if (im.sourceBase64) imagesById[im.id] = im.sourceBase64;
+      });
+      payload.figure = fig;
+      payload.graphsById = graphsById;
+      payload.imagesById = imagesById;
+      baseName = fig.name;
+    } else {
+      const resolved = resolveGraphWithData(graphId);
+      if (!resolved) throw new Error('No graph selected.');
+      payload.graph = resolved;
+      baseName = String(resolved.title || 'graph');
+    }
+    return { payload, baseName };
+  };
+
+  const runPreview = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { payload } = buildPayload('png', 120);
+      const res = await callEngine<{ format: string; byteSize: number; base64: string }>('/api/v1/export/graph', payload);
+      setPreviewSrc(`data:image/png;base64,${res.base64}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runPrintLayout = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      let src = previewSrc;
+      if (!src) {
+        const { payload } = buildPayload('png', 200);
+        const res = await callEngine<{ format: string; byteSize: number; base64: string }>('/api/v1/export/graph', payload);
+        src = `data:image/png;base64,${res.base64}`;
+        setPreviewSrc(src);
+      }
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      document.body.appendChild(iframe);
+      const doc = iframe.contentWindow?.document;
+      if (doc && iframe.contentWindow) {
+        doc.open();
+        doc.write(
+          `<!doctype html><html><head><title>Print Layout</title><style>@page{margin:12mm;}body{margin:0;display:flex;justify-content:center;align-items:center;}img{max-width:100%;max-height:96vh;}</style></head><body><img src="${src}" /></body></html>`,
+        );
+        doc.close();
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+        setTimeout(() => document.body.removeChild(iframe), 1500);
+      }
+      logConsole('info', 'Prepared figure print layout sheet.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const runExport = async () => {
     setBusy(true);
     setError(null);
     try {
-      const payload: Record<string, unknown> = {
-        format,
-        dpi,
-        widthInches,
-        heightInches,
-        fontScale,
-        transparent,
-      };
-      let baseName = 'graphora_figure';
-      if (targetKind === 'figure') {
-        const fig = project.figures.find((f) => f.id === figureId);
-        if (!fig) throw new Error('No figure selected.');
-        const graphsById: Record<string, unknown> = {};
-        project.graphs.forEach((g) => {
-          graphsById[g.id] = resolveGraphWithData(g.id);
-        });
-        payload.figure = fig;
-        payload.graphsById = graphsById;
-        baseName = fig.name;
-      } else {
-        const resolved = resolveGraphWithData(graphId);
-        if (!resolved) throw new Error('No graph selected.');
-        payload.graph = resolved;
-        baseName = String(resolved.title || 'graph');
-      }
-
+      const { payload, baseName } = buildPayload();
       const res = await callEngine<{ format: string; byteSize: number; base64: string }>('/api/v1/export/graph', payload);
       const mimeMap: Record<string, string> = {
         svg: 'image/svg+xml',
         pdf: 'application/pdf',
+        eps: 'application/postscript',
         png: 'image/png',
         jpeg: 'image/jpeg',
         tiff: 'image/tiff',
@@ -284,16 +382,23 @@ export const ExportGraphModal: React.FC<{ onClose: () => void }> = ({ onClose })
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-window">
+      <div className="modal-window" style={{ width: previewSrc ? 740 : 540 }}>
         <div className="modal-header">
-          <h3 className="modal-title">Publication Export Engine (Vector & High-DPI)</h3>
+          <h3 className="modal-title">Publication Export & Print Engine (Vector & High-DPI)</h3>
           <button className="icon-btn" onClick={onClose}><X size={16} /></button>
         </div>
         <div className="modal-body">
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div className="prop-row">
               <label className="prop-label">Export Source</label>
-              <select className="select" value={targetKind} onChange={(e) => setTargetKind(e.target.value as 'graph' | 'figure')}>
+              <select
+                className="select"
+                value={targetKind}
+                onChange={(e) => {
+                  setTargetKind(e.target.value as 'graph' | 'figure');
+                  setPanelFilterId('all');
+                }}
+              >
                 <option value="graph">Single Graph</option>
                 <option value="figure" disabled={!project.figures.length}>Multi-Panel Figure</option>
               </select>
@@ -308,16 +413,39 @@ export const ExportGraphModal: React.FC<{ onClose: () => void }> = ({ onClose })
             ) : (
               <div className="prop-row">
                 <label className="prop-label">Figure</label>
-                <select className="select" value={figureId} onChange={(e) => setFigureId(e.target.value)}>
+                <select
+                  className="select"
+                  value={figureId}
+                  onChange={(e) => {
+                    setFigureId(e.target.value);
+                    setPanelFilterId('all');
+                  }}
+                >
                   {project.figures.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </div>
+            )}
+            {targetKind === 'figure' && selectedFigObj && (
+              <div className="prop-row" style={{ gridColumn: '1 / -1' }}>
+                <label className="prop-label">Panel Crop / Region</label>
+                <select className="select" value={panelFilterId} onChange={(e) => setPanelFilterId(e.target.value)}>
+                  <option value="all">Full Multi-Panel Figure Canvas</option>
+                  {selectedFigObj.items
+                    .filter((it) => it.type === 'graph')
+                    .map((it, idx) => (
+                      <option key={it.id} value={it.id}>
+                        Isolate Panel {String.fromCharCode(65 + idx)}: {it.name || it.id}
+                      </option>
+                    ))}
                 </select>
               </div>
             )}
             <div className="prop-row">
               <label className="prop-label">Format</label>
               <select className="select" value={format} onChange={(e) => setFormat(e.target.value as typeof format)}>
-                <option value="svg">SVG (Vector)</option>
-                <option value="pdf">PDF (Vector)</option>
+                <option value="svg">SVG (Scalable Vector)</option>
+                <option value="pdf">PDF (Print Vector)</option>
+                <option value="eps">EPS (PostScript Vector)</option>
                 <option value="png">PNG (High-DPI Raster)</option>
                 <option value="tiff">TIFF (Publication Raster)</option>
                 <option value="jpeg">JPEG</option>
@@ -344,9 +472,33 @@ export const ExportGraphModal: React.FC<{ onClose: () => void }> = ({ onClose })
               <span>Transparent background</span>
             </div>
           </div>
+
+          {previewSrc && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: 8,
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 6,
+                background: '#f8fafc',
+                maxHeight: 300,
+                overflow: 'auto',
+                textAlign: 'center',
+              }}
+            >
+              <img src={previewSrc} alt="Export Render Preview" style={{ maxWidth: '100%', maxHeight: 270, objectFit: 'contain' }} />
+            </div>
+          )}
+
           {error && <div className="alert alert-error">{error}</div>}
         </div>
         <div className="modal-footer">
+          <button className="btn" disabled={busy} onClick={runPreview}>
+            <Eye size={14} /> Preview Render
+          </button>
+          <button className="btn" disabled={busy} onClick={runPrintLayout}>
+            <Printer size={14} /> Print Layout
+          </button>
           <button className="btn" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" disabled={busy} onClick={runExport}>
             <Download size={14} /> {busy ? 'Rendering...' : 'Export File'}
