@@ -76,20 +76,25 @@ export type GraphType =
   | 'scatter'
   | 'line_symbol'
   | 'area'
+  | 'stacked_area'
   | 'bar'
   | 'column'
   | 'horizontal_bar'
   | 'stacked_bar'
+  | 'grouped_bar'
   | 'histogram'
   | 'error_bar'
   | 'box'
   | 'violin'
+  | 'ecdf'
+  | 'density'
+  | 'qq_plot'
   | 'waterfall'
   | 'stem'
   | 'step'
-  | 'density'
   | 'contour'
   | 'heatmap'
+  | 'spectrogram'
   | 'scatter3d'
   | 'line3d'
   | 'surface3d'
@@ -147,6 +152,7 @@ export interface CurveSeries {
   id: string;
   name: string;
   layerId: string;
+  yAxisId?: string;
   chartType: GraphType;
   workbookId: string;
   sheetId: string;
@@ -339,7 +345,19 @@ export interface AnalysisResultDocument {
   id: string;
   name: string;
   folderId?: string;
-  kind: 'fit' | 'peaks' | 'fft' | 'stats' | 'calculus' | 'knife_edge' | 'uncertainty';
+  kind:
+    | 'fit'
+    | 'peaks'
+    | 'fft'
+    | 'stats'
+    | 'calculus'
+    | 'knife_edge'
+    | 'uncertainty'
+    | 'regression'
+    | 'simulation'
+    | 'signal'
+    | 'comparison'
+    | 'batch';
   summary: string;
   payload: Record<string, unknown>;
   createdAt: string;
@@ -439,6 +457,16 @@ export interface GraphoraProject {
   settings: ProjectSettings;
 }
 
+export interface ShortcutMap {
+  save: string;
+  open: string;
+  undo: string;
+  redo: string;
+  importData: string;
+  newPlot: string;
+  curveFit: string;
+}
+
 export interface AppPreferences {
   theme: ThemeMode;
   showExplorer: boolean;
@@ -451,5 +479,6 @@ export interface AppPreferences {
   importDefaultDecimal: 'auto' | '.' | ',';
   exportDefaultDpi: number;
   exportDefaultFormat: 'svg' | 'pdf' | 'png' | 'jpeg' | 'tiff';
+  shortcuts: ShortcutMap;
   recentProjects: { name: string; path: string; openedAt: string }[];
 }

@@ -172,3 +172,42 @@ def analyze_image_roi(payload: dict[str, Any]) -> dict[str, Any]:
         "std": safe_json_float(np.std(sel, ddof=1)) if sel.size > 1 else 0.0,
         "integratedDensity": safe_json_float(np.sum(sel)),
     }
+
+
+def process_image(payload: dict[str, Any]) -> dict[str, Any]:
+    """Perform non-destructive image processing (grayscale, rotate, crop, resize, threshold, blur)."""
+    from PIL import ImageFilter
+
+    img, intensity = _load_image_array(payload)
+    op = (payload.get("operation") or "grayscale").lower()
+
+    if op == "grayscale":
+        out = img.convert("L")
+    elif op == "rotate":
+        angle = float(payload.get("angle") or 90.0)
+        out = img.rotate(angle, expand=True)
+    elif op == "crop":
+        x = max(0, int(payload.get("x") or 0))
+        y = max(0, int(payload.get("y") or 0))
+        w = max(1, int(payload.get("width") or img.width))
+        h = max(1, int(payload.get("height") or img.height))
+        out = img.crop((x, y, min(img.width, x + w), min(img.height, y + h)))
+    elif op == "resize":
+        w = max(2, min(int(payload.get("width") or img.width), 4096))
+        h = max(2, min(int(payload.get("height") or img.height), 4096))
+        out = img.resize((w, h), Image.Resampling.BICUBIC)
+    elif op == "threshold":
+        thresh = float(payload.get("threshold") or np.mean(intensity))
+        mask = (intensity >= thresh).astype(np.uint8) * 255
+        out = Image.fromarray(mask, mode="L")
+    elif op == "gaussian_blur":
+        radius = max(0.5, float(payload.get("radius") or 1.5))
+        out = img.convert("RGB").filter(ImageFilter.GaussianBlur(radius=radius))
+    else:
+        raise ValidationError(f"Unsupported image processing operation '{op}'.")
+
+    buf = io.BytesIO()
+    out.save(buf, format="PNG")
+    out_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    meta = inspect_image({"base64": out_b64})
+    return {**meta, "sourceBase64": out_b64, "operation": op}

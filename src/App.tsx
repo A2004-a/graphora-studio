@@ -4,7 +4,7 @@ import type { GraphType } from './types/project';
 import { createGraphTemplate, STYLE_PRESETS } from './core/project/projectManager';
 import { callEngine } from './services/engineClient';
 import { isTauriRuntime } from './services/engineClient';
-import { saveExportedBinary } from './services/desktopStorage';
+import { DEFAULT_PREFERENCES, saveExportedBinary } from './services/desktopStorage';
 import { AppProvider, useAppStore } from './store/useAppStore';
 import { TitleBar, type QuickCommand } from './components/layout/TitleBar';
 import { CommandRibbon, type RibbonActions, type RibbonSection } from './components/layout/CommandRibbon';
@@ -33,12 +33,26 @@ import {
   SettingsModal,
   WelcomeModal,
 } from './components/modals/WorkspaceModals';
+import {
+  AdvancedAnalyticsModal,
+  BatchAnalysisModal,
+  CalculatorAndUnitsModal,
+  DataExplorerModal,
+  SignalAnalysisModal,
+  TemplatesModal,
+} from './components/modals/AdvancedToolsModals';
 
 type ActiveModal =
   | null
   | { type: 'welcome' }
   | { type: 'import' }
   | { type: 'plot'; chartType?: GraphType }
+  | { type: 'templates' }
+  | { type: 'explorer' }
+  | { type: 'calc_units' }
+  | { type: 'adv_analytics' }
+  | { type: 'signal_adv' }
+  | { type: 'batch' }
   | { type: 'fit' }
   | { type: 'peaks' }
   | { type: 'fft' }
@@ -49,9 +63,28 @@ type ActiveModal =
   | { type: 'export_graph' }
   | { type: 'settings' };
 
+function matchesShortcut(e: KeyboardEvent, combo: string): boolean {
+  const parts = combo
+    .toLowerCase()
+    .split('+')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const key = parts[parts.length - 1] ?? '';
+  const needCtrl = parts.includes('ctrl') || parts.includes('cmd');
+  const needAlt = parts.includes('alt');
+  const needShift = parts.includes('shift');
+  return (
+    (e.ctrlKey || e.metaKey) === needCtrl &&
+    e.altKey === needAlt &&
+    e.shiftKey === needShift &&
+    e.key.toLowerCase() === key
+  );
+}
+
 const WorkbenchShell: React.FC = () => {
   const {
     project,
+    preferences,
     openTabs,
     activeTabId,
     setActiveTab,
@@ -92,32 +125,48 @@ const WorkbenchShell: React.FC = () => {
     }
   };
 
-  // Global keyboard shortcuts
+  // Global keyboard shortcuts (configurable via Preferences)
   useEffect(() => {
+    const sc = preferences.shortcuts ?? DEFAULT_PREFERENCES.shortcuts;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isInput =
         target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      const saveKey = sc.save.split('+').pop()?.trim().toLowerCase() ?? 's';
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === saveKey) {
         e.preventDefault();
-        saveProject(e.shiftKey);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        saveProject(true);
+      } else if (matchesShortcut(e, sc.save)) {
+        e.preventDefault();
+        saveProject(false);
+      } else if (matchesShortcut(e, sc.open)) {
         e.preventDefault();
         triggerOpenProject();
-      } else if (!isInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      } else if (!isInput && matchesShortcut(e, sc.undo)) {
         e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-      } else if (!isInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        undo();
+      } else if (
+        !isInput &&
+        (matchesShortcut(e, sc.redo) || ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z'))
+      ) {
         e.preventDefault();
         redo();
+      } else if (!isInput && matchesShortcut(e, sc.importData)) {
+        e.preventDefault();
+        setModal({ type: 'import' });
+      } else if (!isInput && matchesShortcut(e, sc.newPlot)) {
+        e.preventDefault();
+        setModal({ type: 'plot' });
+      } else if (!isInput && matchesShortcut(e, sc.curveFit)) {
+        e.preventDefault();
+        setModal({ type: 'fit' });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [redo, saveProject, undo]);
+  }, [preferences.shortcuts, redo, saveProject, undo]);
 
   const createQuickPlot = (chartType: GraphType, sheetIdOverride?: string, colIdsOverride?: string[]) => {
     const wb = project.workbooks[0];
@@ -239,10 +288,16 @@ const WorkbenchShell: React.FC = () => {
     openTransformDialog: () => setModal({ type: 'math' }),
     createPlot: (ct) => createQuickPlot(ct as GraphType),
     openPlotWizard: () => setModal({ type: 'plot' }),
+    openTemplates: () => setModal({ type: 'templates' }),
     openCurveFit: () => setModal({ type: 'fit' }),
     openPeakAnalyzer: () => setModal({ type: 'peaks' }),
     openMathAnalysis: () => setModal({ type: 'math' }),
     openFFTAnalyzer: () => setModal({ type: 'fft' }),
+    openSignalAnalysis: () => setModal({ type: 'signal_adv' }),
+    openAdvancedAnalytics: () => setModal({ type: 'adv_analytics' }),
+    openBatchAnalysis: () => setModal({ type: 'batch' }),
+    openCalculatorUnits: () => setModal({ type: 'calc_units' }),
+    openDataExplorer: () => setModal({ type: 'explorer' }),
     openKnifeEdgeLab: () => setModal({ type: 'knife_edge' }),
     openUncertaintyCalc: () => setModal({ type: 'uncertainty' }),
     openStatsDialog: (testType) => setModal({ type: 'stats', testType }),
@@ -286,6 +341,14 @@ const WorkbenchShell: React.FC = () => {
       addGraph(g);
     },
     openImageImport: () => imageFileInputRef.current?.click(),
+    openPlotDigitizer: () => {
+      if (project.images[0]) {
+        openDocument(project.images[0].id, 'image', project.images[0].name);
+      } else {
+        logConsole('info', 'Select a PNG/TIFF/JPG image to open the Graph Plot Digitizer.');
+        imageFileInputRef.current?.click();
+      }
+    },
     newFigureStudio: () => {
       const now = new Date().toISOString();
       addFigure({
@@ -342,12 +405,18 @@ const WorkbenchShell: React.FC = () => {
   const quickCommands = useMemo<QuickCommand[]>(
     () => [
       { id: 'cmd-import', label: 'Import Data (CSV / XLSX / JSON)', category: 'Data', run: actions.openImportWizard },
+      { id: 'cmd-explore', label: 'Data Explorer & Compare Datasets', category: 'Data', run: actions.openDataExplorer },
+      { id: 'cmd-calc', label: 'Scientific Symbolic Calculator & Unit Converter', category: 'Analysis', run: actions.openCalculatorUnits },
       { id: 'cmd-fit', label: 'Curve Fitting Engine', category: 'Analysis', run: actions.openCurveFit },
+      { id: 'cmd-adv', label: 'Multiple Regression & Monte Carlo Simulation', category: 'Analysis', run: actions.openAdvancedAnalytics },
       { id: 'cmd-peaks', label: 'Peak Detection & FWHM', category: 'Analysis', run: actions.openPeakAnalyzer },
       { id: 'cmd-fft', label: 'FFT & Spectral Analysis', category: 'Analysis', run: actions.openFFTAnalyzer },
+      { id: 'cmd-sig', label: 'Spectrogram, Bandstop & Cross-Correlation', category: 'Analysis', run: actions.openSignalAnalysis },
+      { id: 'cmd-batch', label: 'Batch Analysis Runner', category: 'Analysis', run: actions.openBatchAnalysis },
       { id: 'cmd-ke', label: 'Knife-Edge Laser Beam Lab', category: 'Physics', run: actions.openKnifeEdgeLab },
       { id: 'cmd-stats', label: 'Statistical Hypothesis Tests', category: 'Statistics', run: () => actions.openStatsDialog('ttest_ind') },
       { id: 'cmd-plot', label: 'Graph Creation Wizard', category: 'Plot', run: actions.openPlotWizard },
+      { id: 'cmd-tpl', label: 'Graph Templates & Presets', category: 'Plot', run: actions.openTemplates },
       { id: 'cmd-fig', label: 'Figure Composition Studio', category: 'Tools', run: actions.newFigureStudio },
       { id: 'cmd-export', label: 'Export Publication Graph (SVG/PDF/PNG)', category: 'Export', run: actions.openGraphExport },
       { id: 'cmd-samples', label: 'Sample Projects & Quick Start', category: 'Home', run: actions.openWelcome },
@@ -622,6 +691,20 @@ const WorkbenchShell: React.FC = () => {
       )}
       {modal?.type === 'knife_edge' && <KnifeEdgeLabModal onClose={() => setModal(null)} />}
       {modal?.type === 'uncertainty' && <UncertaintyModal onClose={() => setModal(null)} />}
+      {modal?.type === 'explorer' && (
+        <DataExplorerModal
+          onClose={() => setModal(null)}
+          onCreateSuggestedPlot={(ct) => {
+            setModal(null);
+            createQuickPlot(ct);
+          }}
+        />
+      )}
+      {modal?.type === 'calc_units' && <CalculatorAndUnitsModal onClose={() => setModal(null)} />}
+      {modal?.type === 'adv_analytics' && <AdvancedAnalyticsModal onClose={() => setModal(null)} />}
+      {modal?.type === 'signal_adv' && <SignalAnalysisModal onClose={() => setModal(null)} />}
+      {modal?.type === 'batch' && <BatchAnalysisModal onClose={() => setModal(null)} />}
+      {modal?.type === 'templates' && <TemplatesModal onClose={() => setModal(null)} />}
       {modal?.type === 'export_graph' && <ExportGraphModal onClose={() => setModal(null)} />}
       {modal?.type === 'settings' && <SettingsModal onClose={() => setModal(null)} />}
     </div>

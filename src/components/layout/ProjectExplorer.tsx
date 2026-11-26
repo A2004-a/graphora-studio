@@ -197,7 +197,20 @@ export const ProjectExplorer: React.FC = () => {
             </div>
             {project.folders.map((f) => (
               <div key={f.id} className="tree-item" style={{ paddingLeft: 10 }}>
-                <span>{f.name}</span>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+                <button
+                  className="icon-btn"
+                  style={{ width: 20, height: 20 }}
+                  title={`Remove folder ${f.name}`}
+                  onClick={() =>
+                    updateProject((p) => ({
+                      ...p,
+                      folders: p.folders.filter((fld) => fld.id !== f.id),
+                    }))
+                  }
+                >
+                  <Trash2 size={11} />
+                </button>
               </div>
             ))}
           </div>

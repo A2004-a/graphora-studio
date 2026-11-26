@@ -184,6 +184,83 @@ def main() -> None:
             page.get_by_text("descriptive").first.wait_for(timeout=10000)
             page.get_by_role("button", name="Close", exact=True).click()
 
+            # 12. Verify Signal Spectrogram Modal on FFT Time Series
+            page.get_by_role("button", name="Analysis", exact=True).click()
+            page.get_by_role("button", name="Spectrogram & Filter").click()
+            page.locator(".modal-window select").first.select_option("spectrogram")
+            page.get_by_role("button", name="Execute Signal Analysis").click()
+            page.locator(".modal-window pre").wait_for(timeout=10000)
+            page.get_by_role("button", name="Close", exact=True).click()
+
+            # 13. Verify Data Explorer, Compare, ECDF Graph, Sec Y Axis & Box Zoom
+            page.get_by_role("button", name="Data", exact=True).click()
+            page.get_by_role("button", name="Data Explorer & Compare").click()
+            page.get_by_text("Column Quality & Outlier Diagnostics").wait_for(timeout=10000)
+            page.get_by_role("button", name="Dataset Comparison").click()
+            page.get_by_role("button", name="Compare", exact=True).click()
+            page.get_by_text("Pearson r").wait_for(timeout=10000)
+            page.get_by_role("button", name="Close", exact=True).click()
+
+            page.get_by_role("button", name="Plot", exact=True).click()
+            page.get_by_role("button", name="ECDF", exact=True).click()
+            page.wait_for_timeout(300)
+            page.get_by_role("button", name="+ Sec Y").click()
+            page.get_by_role("button", name="- Sec Y").wait_for(timeout=4000)
+            page.get_by_role("button", name="Box Zoom").click()
+            canvas_box = page.locator("canvas").first.bounding_box()
+            assert canvas_box is not None
+            page.mouse.move(canvas_box["x"] + 150, canvas_box["y"] + 120)
+            page.mouse.down()
+            page.mouse.move(canvas_box["x"] + 300, canvas_box["y"] + 240)
+            page.mouse.up()
+            page.get_by_role("button", name="Auto-Fit").click()
+
+            # 14. Verify Scientific Symbolic Calculator & SI Unit Converter
+            page.get_by_role("button", name="Analysis", exact=True).click()
+            page.get_by_role("button", name="Calculator & Units").click()
+            page.get_by_role("button", name="Compute", exact=True).click()
+            page.get_by_text("Result:").wait_for(timeout=10000)
+            page.get_by_role("button", name="SI & Lab Unit Converter").click()
+            page.locator(".modal-window input").first.fill("2.5")
+            page.get_by_role("button", name="Convert", exact=True).click()
+            page.get_by_text("2500 um").wait_for(timeout=10000)
+            page.get_by_role("button", name="Close", exact=True).click()
+
+            # 15. Verify Multiple OLS Regression & Monte Carlo Simulation
+            page.get_by_role("button", name="Analysis", exact=True).click()
+            page.get_by_role("button", name="Multiple OLS / Monte Carlo").click()
+            pred_cb = page.locator(".modal-window input[type='checkbox']").first
+            if not pred_cb.is_checked():
+                pred_cb.check()
+            page.get_by_role("button", name="Run Regression").click()
+            page.locator(".modal-window pre", has_text="rSquared").wait_for(timeout=10000)
+            page.get_by_role("button", name="Monte Carlo & Bootstrap").click()
+            page.get_by_role("button", name="Run Simulation").click()
+            page.locator(".modal-window pre", has_text="ci95Lower").wait_for(timeout=10000)
+            page.get_by_role("button", name="Close", exact=True).click()
+
+            # 16. Verify Batch Multi-Dataset Analysis
+            page.get_by_role("button", name="Analysis", exact=True).click()
+            page.get_by_role("button", name="Batch Analysis").click()
+            batch_cb = page.locator(".modal-window input[type='checkbox']").first
+            if not batch_cb.is_checked():
+                batch_cb.check()
+            page.get_by_role("button", name="Run Batch").click()
+            page.locator(".modal-window .badge-success", has_text="OK").first.wait_for(timeout=10000)
+            page.get_by_role("button", name="Close", exact=True).click()
+
+            # 17. Verify Lab Report Export & Preferences Keyboard Shortcuts
+            page.get_by_role("button", name="Tools", exact=True).click()
+            page.get_by_role("button", name="Lab Report").click()
+            page.get_by_role("button", name="Insert Analysis Summaries").click()
+            assert "Verified Analysis Results" in page.locator(".doc-viewport textarea").input_value()
+            page.get_by_role("button", name="Export HTML").click()
+            page.wait_for_timeout(400)
+            page.get_by_role("button", name="View", exact=True).click()
+            page.get_by_role("button", name="Preferences").click()
+            page.get_by_text("Keyboard Shortcuts").wait_for(timeout=5000)
+            page.get_by_role("button", name="Done", exact=True).click()
+
             browser.close()
 
         assert not page_errors, f"Uncaught page errors: {page_errors}"

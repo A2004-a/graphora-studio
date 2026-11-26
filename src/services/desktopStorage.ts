@@ -19,6 +19,15 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   importDefaultDecimal: 'auto',
   exportDefaultDpi: 300,
   exportDefaultFormat: 'svg',
+  shortcuts: {
+    save: 'Ctrl+S',
+    open: 'Ctrl+O',
+    undo: 'Ctrl+Z',
+    redo: 'Ctrl+Y',
+    importData: 'Ctrl+I',
+    newPlot: 'Ctrl+G',
+    curveFit: 'Ctrl+F',
+  },
   recentProjects: [],
 };
 
@@ -26,7 +35,12 @@ export function loadPreferences(): AppPreferences {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return DEFAULT_PREFERENCES;
-    return { ...DEFAULT_PREFERENCES, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_PREFERENCES,
+      ...parsed,
+      shortcuts: { ...DEFAULT_PREFERENCES.shortcuts, ...(parsed.shortcuts || {}) },
+    };
   } catch {
     return DEFAULT_PREFERENCES;
   }

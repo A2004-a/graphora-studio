@@ -11,16 +11,26 @@ from typing import Any, Callable
 
 from . import __version__
 from .calculus import run_math_operation
+from .data_explorer import explore_worksheet
 from .exporter import export_graph_or_figure, export_workbook_data
 from .fft_signal import compute_fft
 from .fitting import fit_curve
-from .image_ops import analyze_image_roi, inspect_image
+from .image_ops import analyze_image_roi, inspect_image, process_image
 from .importer import inspect_and_import
 from .lab_physics import analyze_knife_edge_beam, propagate_uncertainty
 from .matrix_ops import process_matrix
 from .peaks import analyze_peaks
+from .regression_advanced import (
+    compare_datasets,
+    run_advanced_regression,
+    run_bootstrap_or_monte_carlo,
+)
+from .report_export import export_scientific_report
 from .scripting import execute_automation_script
+from .signal_advanced import run_advanced_signal
 from .statistics_engine import run_statistical_test
+from .symbolic_math import run_symbolic_math
+from .units import convert_units, list_supported_units
 from .validation import ValidationError
 
 ROUTES: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -35,9 +45,19 @@ ROUTES: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "/api/v1/matrix": process_matrix,
     "/api/v1/image/inspect": inspect_image,
     "/api/v1/image/roi": analyze_image_roi,
+    "/api/v1/image/process": process_image,
     "/api/v1/export/graph": export_graph_or_figure,
     "/api/v1/export/data": export_workbook_data,
+    "/api/v1/export/report": export_scientific_report,
     "/api/v1/script/run": execute_automation_script,
+    "/api/v1/units/list": lambda _p: {"dimensions": list_supported_units()},
+    "/api/v1/units/convert": convert_units,
+    "/api/v1/symbolic": run_symbolic_math,
+    "/api/v1/signal/advanced": run_advanced_signal,
+    "/api/v1/regression/advanced": run_advanced_regression,
+    "/api/v1/stats/simulate": run_bootstrap_or_monte_carlo,
+    "/api/v1/compare": compare_datasets,
+    "/api/v1/explore": explore_worksheet,
 }
 
 

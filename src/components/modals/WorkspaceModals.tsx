@@ -4,7 +4,7 @@ import type { GraphType, ThemeMode } from '../../types/project';
 import type { SampleProjectId } from '../../core/project/sampleProjects';
 import { createGraphTemplate, STYLE_PRESETS } from '../../core/project/projectManager';
 import { callEngine } from '../../services/engineClient';
-import { saveExportedBinary } from '../../services/desktopStorage';
+import { saveExportedBinary, DEFAULT_PREFERENCES } from '../../services/desktopStorage';
 import { useAppStore } from '../../store/useAppStore';
 
 export const PlotWizardModal: React.FC<{
@@ -129,16 +129,29 @@ export const PlotWizardModal: React.FC<{
                 <option value="line_symbol">Line + Symbol</option>
                 <option value="error_bar">Error Bar</option>
                 <option value="area">Area</option>
+                <option value="stacked_area">Stacked Area</option>
                 <option value="column">Column</option>
+                <option value="bar">Bar</option>
                 <option value="horizontal_bar">Horizontal Bar</option>
+                <option value="stacked_bar">Stacked Bar</option>
+                <option value="grouped_bar">Grouped Bar</option>
                 <option value="histogram">Histogram</option>
+                <option value="ecdf">ECDF</option>
+                <option value="density">Kernel Density</option>
+                <option value="qq_plot">Normal Q-Q Plot</option>
+                <option value="waterfall">Waterfall</option>
                 <option value="box">Box Plot</option>
                 <option value="violin">Violin Plot</option>
                 <option value="stem">Stem</option>
                 <option value="step">Step</option>
                 <option value="bubble">Bubble</option>
+                <option value="vector">2D Vector / Quiver</option>
                 <option value="polar">Polar</option>
                 <option value="radar">Radar</option>
+                <option value="ternary">Ternary</option>
+                <option value="scatter3d">3D Scatter</option>
+                <option value="line3d">3D Trajectory</option>
+                <option value="spectrogram">Spectrogram</option>
                 <option value="pie">Pie</option>
                 <option value="doughnut">Doughnut</option>
               </select>
@@ -401,6 +414,50 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 checked={project.settings.autosaveEnabled}
                 onChange={(e) => updateProject((p) => ({ ...p, settings: { ...p.settings, autosaveEnabled: e.target.checked } }))}
               />
+            </div>
+          </div>
+
+          <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border-subtle)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <h4 style={{ margin: 0, fontSize: 12.5 }}>Keyboard Shortcuts</h4>
+              <button
+                className="btn"
+                style={{ height: 24, fontSize: 11 }}
+                onClick={() => setPreferences((p) => ({ ...p, shortcuts: { ...DEFAULT_PREFERENCES.shortcuts } }))}
+              >
+                Reset Defaults
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              {(
+                [
+                  ['save', 'Save Project'],
+                  ['open', 'Open Project'],
+                  ['undo', 'Undo'],
+                  ['redo', 'Redo'],
+                  ['importData', 'Import Data'],
+                  ['newPlot', 'Graph Wizard'],
+                  ['curveFit', 'Curve Fit'],
+                ] as const
+              ).map(([key, label]) => (
+                <div key={key} className="prop-row-inline">
+                  <label className="prop-label">{label}</label>
+                  <input
+                    className="input mono"
+                    style={{ width: 110, height: 24 }}
+                    value={preferences.shortcuts?.[key] ?? DEFAULT_PREFERENCES.shortcuts[key]}
+                    onChange={(e) =>
+                      setPreferences((p) => ({
+                        ...p,
+                        shortcuts: {
+                          ...(p.shortcuts ?? DEFAULT_PREFERENCES.shortcuts),
+                          [key]: e.target.value,
+                        },
+                      }))
+                    }
+                  />
+                </div>
+              ))}
             </div>
           </div>
         </div>

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Play } from 'lucide-react';
+import { Download, Play, Plus } from 'lucide-react';
 import type { AnalysisResultDocument, ReportDocument, ScriptDocument } from '../../types/project';
 import { callEngine } from '../../services/engineClient';
+import { saveExportedBinary } from '../../services/desktopStorage';
 import { useAppStore } from '../../store/useAppStore';
 
 export const AnalysisResultView: React.FC<{ doc: AnalysisResultDocument }> = ({ doc }) => {
@@ -123,10 +124,82 @@ export const AnalysisResultView: React.FC<{ doc: AnalysisResultDocument }> = ({ 
 };
 
 export const ReportView: React.FC<{ report: ReportDocument }> = ({ report }) => {
-  const { updateProject } = useAppStore();
+  const { project, updateProject, logConsole } = useAppStore();
+  const [exporting, setExporting] = useState(false);
+
+  const insertAnalysisSummaries = () => {
+    const snippet = project.analyses
+      .map((a) => `- **${a.name}** (${a.kind}): ${a.summary}`)
+      .join('\n');
+    if (!snippet) {
+      logConsole('warn', 'No analysis results available to insert.');
+      return;
+    }
+    updateProject((p) => ({
+      ...p,
+      reports: p.reports.map((r) =>
+        r.id === report.id
+          ? { ...r, markdown: `${r.markdown}\n\n## Verified Analysis Results\n${snippet}\n`, updatedAt: new Date().toISOString() }
+          : r,
+      ),
+    }));
+  };
+
+  const exportReport = async (format: 'html' | 'pdf') => {
+    setExporting(true);
+    try {
+      const resolvedGraphs = project.graphs.map((g) => ({
+        title: g.title,
+        chartType: g.chartType,
+        style: g.style,
+        xAxis: g.axes.find((a) => a.position === 'bottom') ?? g.axes[0],
+        yAxis: g.axes.find((a) => a.position === 'left') ?? g.axes[1] ?? g.axes[0],
+        curves: g.curves.map((c) => {
+          if (c.inlineX && c.inlineY) return { ...c, x: c.inlineX, y: c.inlineY };
+          const wb = project.workbooks.find((w) => w.id === c.workbookId);
+          const sh = wb?.sheets.find((s) => s.id === c.sheetId);
+          return {
+            ...c,
+            x: sh?.columns.find((col) => col.id === c.xColId)?.values ?? [],
+            y: sh?.columns.find((col) => col.id === c.yColId)?.values ?? [],
+          };
+        }),
+      }));
+      const res = await callEngine<{ format: string; byteSize: number; base64: string }>('/api/v1/export/report', {
+        format,
+        title: report.name,
+        markdown: report.markdown,
+        graphs: resolvedGraphs,
+        analyses: project.analyses,
+      });
+      await saveExportedBinary(
+        `${report.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.${res.format}`,
+        res.base64,
+        format === 'html' ? 'text/html' : 'application/pdf',
+        res.format,
+      );
+      logConsole('success', `Exported scientific report as ${format.toUpperCase()}.`);
+    } catch (err) {
+      logConsole('error', 'Report export failed', err instanceof Error ? err.message : String(err));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: 14, gap: 10 }}>
-      <div style={{ fontWeight: 600 }}>{report.name}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <strong style={{ marginRight: 'auto' }}>{report.name}</strong>
+        <button className="btn" onClick={insertAnalysisSummaries}>
+          <Plus size={13} /> Insert Analysis Summaries
+        </button>
+        <button className="btn" disabled={exporting} onClick={() => exportReport('html')}>
+          <Download size={13} /> Export HTML
+        </button>
+        <button className="btn btn-primary" disabled={exporting} onClick={() => exportReport('pdf')}>
+          <Download size={13} /> Export PDF
+        </button>
+      </div>
       <textarea
         className="textarea mono"
         style={{ flex: 1 }}

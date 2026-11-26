@@ -19,17 +19,24 @@ const ALL_GRAPH_TYPES: { id: GraphType; label: string }[] = [
   { id: 'scatter', label: 'Scatter' },
   { id: 'line_symbol', label: 'Line + Symbol' },
   { id: 'area', label: 'Area' },
+  { id: 'stacked_area', label: 'Stacked Area' },
   { id: 'column', label: 'Column' },
   { id: 'bar', label: 'Bar' },
   { id: 'horizontal_bar', label: 'Horizontal Bar' },
   { id: 'stacked_bar', label: 'Stacked Bar' },
+  { id: 'grouped_bar', label: 'Grouped Bar' },
   { id: 'histogram', label: 'Histogram' },
+  { id: 'ecdf', label: 'ECDF' },
+  { id: 'density', label: 'Kernel Density' },
+  { id: 'qq_plot', label: 'Normal Q-Q Plot' },
+  { id: 'waterfall', label: 'Waterfall' },
   { id: 'error_bar', label: 'Error Bar' },
   { id: 'box', label: 'Box Plot' },
   { id: 'violin', label: 'Violin Plot' },
   { id: 'stem', label: 'Stem Plot' },
   { id: 'step', label: 'Step Plot' },
   { id: 'bubble', label: 'Bubble Plot' },
+  { id: 'vector', label: '2D Vector / Quiver' },
   { id: 'polar', label: 'Polar' },
   { id: 'radar', label: 'Radar' },
   { id: 'ternary', label: 'Ternary' },
@@ -37,7 +44,10 @@ const ALL_GRAPH_TYPES: { id: GraphType; label: string }[] = [
   { id: 'doughnut', label: 'Doughnut' },
   { id: 'heatmap', label: 'Heatmap' },
   { id: 'contour', label: 'Contour' },
+  { id: 'spectrogram', label: 'Spectrogram' },
   { id: 'surface3d', label: '3D Surface' },
+  { id: 'scatter3d', label: '3D Scatter' },
+  { id: 'line3d', label: '3D Trajectory' },
 ];
 
 export const PropertiesInspector: React.FC = () => {
@@ -540,6 +550,32 @@ export const PropertiesInspector: React.FC = () => {
                       }
                     />
                   </div>
+                  {graph.axes.some((a) => a.position === 'right') && (
+                    <div className="prop-row">
+                      <label className="prop-label">Y Axis Assignment</label>
+                      <select
+                        className="select"
+                        value={activeCurve.yAxisId ?? ''}
+                        onChange={(e) =>
+                          patchGraph((g) => ({
+                            ...g,
+                            curves: g.curves.map((c) =>
+                              c.id === activeCurve.id ? { ...c, yAxisId: e.target.value || undefined } : c,
+                            ),
+                          }))
+                        }
+                      >
+                        <option value="">Primary Left Y Axis</option>
+                        {graph.axes
+                          .filter((a) => a.position === 'right')
+                          .map((ra) => (
+                            <option key={ra.id} value={ra.id}>
+                              Secondary Right Y ({ra.title || 'Right'})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
                   <div className="prop-row-inline">
                     <label className="prop-label">Color</label>
                     <input

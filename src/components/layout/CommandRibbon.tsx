@@ -5,12 +5,16 @@ import {
   BookOpen,
   Calculator,
   Code2,
+  Compass,
+  Cpu,
+  Crosshair,
   Download,
   FilePlus2,
   FileSpreadsheet,
   FolderOpen,
   Grid3X3,
   Image as ImageIcon,
+  Layers,
   LayoutGrid,
   LineChart,
   Mountain,
@@ -61,16 +65,23 @@ export interface RibbonActions {
   openTransformDialog: () => void;
   createPlot: (chartType: string) => void;
   openPlotWizard: () => void;
+  openTemplates: () => void;
   openCurveFit: () => void;
   openPeakAnalyzer: () => void;
   openMathAnalysis: () => void;
   openFFTAnalyzer: () => void;
+  openSignalAnalysis: () => void;
+  openAdvancedAnalytics: () => void;
+  openBatchAnalysis: () => void;
+  openCalculatorUnits: () => void;
+  openDataExplorer: () => void;
   openKnifeEdgeLab: () => void;
   openUncertaintyCalc: () => void;
   openStatsDialog: (testType: string) => void;
   newMatrix: () => void;
   plotMatrix: (mode: 'heatmap' | 'contour' | 'surface3d') => void;
   openImageImport: () => void;
+  openPlotDigitizer: () => void;
   newFigureStudio: () => void;
   newReport: () => void;
   newScript: () => void;
@@ -164,6 +175,9 @@ export const CommandRibbon: React.FC<Props> = ({
               <button className="tool-btn" onClick={actions.openTransformDialog}>
                 <Sparkles size={15} /> Transform / Normalize / Clean
               </button>
+              <button className="tool-btn" onClick={actions.openDataExplorer}>
+                <Compass size={15} /> Data Explorer & Compare
+              </button>
             </div>
           </>
         )}
@@ -191,8 +205,17 @@ export const CommandRibbon: React.FC<Props> = ({
               <button className="tool-btn" onClick={() => actions.createPlot('column')}>
                 <BarChart3 size={15} /> Column / Bar
               </button>
+              <button className="tool-btn" onClick={() => actions.createPlot('stacked_bar')}>
+                Stacked / Grouped
+              </button>
               <button className="tool-btn" onClick={() => actions.createPlot('histogram')}>
                 Histogram
+              </button>
+              <button className="tool-btn" onClick={() => actions.createPlot('ecdf')}>
+                ECDF
+              </button>
+              <button className="tool-btn" onClick={() => actions.createPlot('density')}>
+                Density KDE
               </button>
               <button className="tool-btn" onClick={() => actions.createPlot('box')}>
                 Box / Violin
@@ -202,6 +225,12 @@ export const CommandRibbon: React.FC<Props> = ({
               </button>
               <button className="tool-btn" onClick={() => actions.createPlot('polar')}>
                 Polar / Radar
+              </button>
+              <button className="tool-btn" onClick={() => actions.createPlot('scatter3d')}>
+                3D Scatter
+              </button>
+              <button className="tool-btn" onClick={actions.openTemplates}>
+                Templates
               </button>
             </div>
           </>
@@ -219,11 +248,23 @@ export const CommandRibbon: React.FC<Props> = ({
               <button className="tool-btn" onClick={actions.openFFTAnalyzer}>
                 <Waves size={15} /> FFT & Spectrum
               </button>
+              <button className="tool-btn" onClick={actions.openSignalAnalysis}>
+                <Waves size={15} /> Spectrogram & Filter
+              </button>
               <button className="tool-btn" onClick={actions.openMathAnalysis}>
                 <Calculator size={15} /> Calculus & Filter
               </button>
             </div>
             <div className="ribbon-group">
+              <button className="tool-btn" onClick={actions.openAdvancedAnalytics}>
+                <Cpu size={15} /> Multiple OLS / Monte Carlo
+              </button>
+              <button className="tool-btn" onClick={actions.openBatchAnalysis}>
+                <Layers size={15} /> Batch Analysis
+              </button>
+              <button className="tool-btn" onClick={actions.openCalculatorUnits}>
+                <Calculator size={15} /> Calculator & Units
+              </button>
               <button className="tool-btn" onClick={actions.openKnifeEdgeLab}>
                 <Zap size={15} /> Knife-Edge Laser Lab
               </button>
@@ -283,6 +324,9 @@ export const CommandRibbon: React.FC<Props> = ({
             <button className="tool-btn primary" onClick={actions.openImageImport}>
               <ImageIcon size={15} /> Load Scientific Image (PNG/TIFF/JPG)
             </button>
+            <button className="tool-btn" onClick={actions.openPlotDigitizer}>
+              <Crosshair size={15} /> Graph Plot Digitizer
+            </button>
           </div>
         )}
 
@@ -291,11 +335,17 @@ export const CommandRibbon: React.FC<Props> = ({
             <button className="tool-btn primary" onClick={actions.newFigureStudio}>
               <LayoutGrid size={15} /> Figure Composition Studio
             </button>
+            <button className="tool-btn" onClick={actions.openCalculatorUnits}>
+              <Calculator size={15} /> Calculator & Units
+            </button>
             <button className="tool-btn" onClick={actions.newScript}>
               <Code2 size={15} /> Python Automation Script
             </button>
             <button className="tool-btn" onClick={actions.newReport}>
               <BookOpen size={15} /> Lab Report
+            </button>
+            <button className="tool-btn" onClick={actions.openTemplates}>
+              <Layers size={15} /> Templates & Presets
             </button>
             <button className="tool-btn" onClick={actions.saveCurrentAsTemplate}>
               Save Template Preset

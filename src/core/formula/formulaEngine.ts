@@ -164,6 +164,7 @@ const FUNCTIONS: Record<string, (args: unknown[], currentRow: number, sheet: Wor
     return Math.sqrt(n);
   },
   POW: ([a, b]) => Math.pow(toNumber(a), toNumber(b)),
+  POWER: ([a, b]) => Math.pow(toNumber(a), toNumber(b)),
   EXP: ([x]) => Math.exp(toNumber(x)),
   LN: ([x]) => {
     const n = toNumber(x);
@@ -200,6 +201,7 @@ const FUNCTIONS: Record<string, (args: unknown[], currentRow: number, sheet: Wor
   },
   FLOOR: ([x]) => Math.floor(toNumber(x)),
   CEIL: ([x]) => Math.ceil(toNumber(x)),
+  CEILING: ([x]) => Math.ceil(toNumber(x)),
   PI: () => Math.PI,
   E: () => Math.E,
   ROW: (_args, currentRow) => currentRow + 1,
